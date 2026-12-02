@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import re
 import zipfile
@@ -8,13 +9,14 @@ from html import escape
 import cv2
 import numpy as np
 import streamlit as st
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
 from ultralytics import YOLO
 from streamlit_image_coordinates import streamlit_image_coordinates
 
 from data_manager import (
     add_location,
     append_result,
+    delete_result,
     delete_results,
     delete_locations,
     import_locations_from_csv,
@@ -116,6 +118,18 @@ def show_flash():
         else:
             st.success(message)
         st.session_state.flash_message = None
+
+
+def clear_detection_data_after_download():
+    """ZIPのダウンロード操作後、検出結果だけを消去し、場所一覧は保持する。"""
+    if CSV_PATH.exists():
+        CSV_PATH.unlink()
+    reports_dir = DATA_DIR / "reports"
+    if reports_dir.exists():
+        for report_file in reports_dir.glob("*.html"):
+            report_file.unlink()
+    st.session_state.zip_downloaded = True
+    set_flash("ZIPのダウンロード操作を受け付けました。検出結果データを消去しました（過去の場所は保持しています）。")
 
 
 def make_html_report(record, image_bytes=None):
@@ -278,9 +292,34 @@ def create_saved_record_export(record):
 
 # 4. 画面切り替え
 # -------------------------------------------------
-st.title("PINEAPPLE 🍍")
-show_flash()
 page = st.sidebar.radio("画面", ["画像を判定する", "保存データを確認する"])
+
+st.markdown(
+    """
+    <style>
+    /* ページ上端に余裕を持たせ、最初の画面のタイトルが切れないようにする */
+    .block-container {
+        padding-top: 2.5rem !important;
+        padding-bottom: 0.5rem !important;
+        max-width: 1400px;
+    }
+    div[data-testid="stVerticalBlock"] {gap: 0.55rem;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+if st.session_state.phase != "detect":
+    st.title("PINEAPPLE 🍍")
+    show_flash()
+else:
+    st.markdown(
+        """
+        <style>
+        div[data-testid="stFileUploader"] {display: none;}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 # -------------------------------------------------
@@ -348,79 +387,19 @@ if page == "保存データを確認する":
 
         export_data = create_saved_record_export(record)
         export_name = export_basename(record)
-        download_col, preview_col = st.columns([3, 1])
-        with download_col:
-            st.download_button(
-                "⬇️ 全保存データのCSVとHTMLをダウンロード",
-                data=export_data,
-                file_name=f"{export_name}_全データ.zip",
-                mime="application/zip",
-                type="primary",
-                on_click="ignore",
-                key="download_all_records_zip",
-                use_container_width=True,
-            )
-        with preview_col:
-            preview_html = make_all_html_report(records)
-            preview_html_b64 = base64.b64encode(
-                preview_html.encode("utf-8")
-            ).decode("ascii")
-            st.components.v1.html(
-                f"""
-                <button id="open-saved-html"
-                    style="
-                        display: inline-flex;
-                        align-items: center;
-                        justify-content: center;
-                        width: 100%;
-                        min-height: 42px;
-                        box-sizing: border-box;
-                        padding: 0.25rem 0.75rem;
-                        border: 1px solid rgba(49, 51, 63, 0.2);
-                        border-radius: 0.5rem;
-                        color: inherit;
-                        background: white;
-                        font-size: 14px;
-                        font-weight: 600;
-                        cursor: pointer;
-                        white-space: nowrap;
-                    ">
-                    HTMLで確認 ↗
-                </button>
-                <script>
-                (() => {{
-                    const button = document.getElementById("open-saved-html");
-                    button.addEventListener("click", () => {{
-                        try {{
-                            const encoded = "{preview_html_b64}";
-                            const binary = atob(encoded);
-                            const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0));
-                            const html = new TextDecoder("utf-8").decode(bytes);
-                            const blob = new Blob([html], {{ type: "text/html;charset=utf-8" }});
-                            const url = URL.createObjectURL(blob);
-                            const opened = window.open(url, "_blank");
-                            if (!opened) {{
-                                alert("別タブがブロックされました。ブラウザのポップアップを許可してください。");
-                                URL.revokeObjectURL(url);
-                                return;
-                            }}
-                            setTimeout(() => URL.revokeObjectURL(url), 60000);
-                        }} catch (error) {{
-                            alert("HTMLを開けませんでした: " + error.message);
-                        }}
-                    }});
-                }})();
-                </script>
-                """,
-                height=55,
-                scrolling=False,
-            )
-
-        st.success(
-            "ダウンロードする際に、ZIPファイルには保存済みの全検出結果を含めます。"
-            "必要ないデータは下のボタンで削除してからダウンロードを行ってください。"
-            "なおZIPファイルにはCSVとHTMLファイルがあります。"
+        st.download_button(
+            "⬇️ 全保存データのCSVとHTMLをダウンロード",
+            data=export_data,
+            file_name=f"{export_name}_全データ.zip",
+            mime="application/zip",
+            type="primary",
+            on_click="ignore",
         )
+
+        st.caption("ダウンロード後、必要であれば下のボタンからアプリ内の検出結果を削除できます。")
+        if st.button("🗑️ ダウンロード後に検出結果をすべて削除", key="clear_after_saved_page"):
+            clear_detection_data_after_download()
+            st.rerun()
 
         st.divider()
         st.subheader("保存データの一括削除")
@@ -464,20 +443,13 @@ uploaded_file = st.file_uploader(
 
 if uploaded_file:
     upload_bytes = uploaded_file.getvalue()
-    upload_id = f"{uploaded_file.name}_{len(upload_bytes)}"
+    upload_id = hashlib.sha256(upload_bytes).hexdigest()
 
     if st.session_state.current_upload_id != upload_id:
         reset_current_image()
         st.session_state.current_upload_id = upload_id
 
-    try:
-        original_image = Image.open(io.BytesIO(upload_bytes))
-        original_image = ImageOps.exif_transpose(original_image).convert("RGB")
-        original_image.load()
-    except Exception as exc:
-        st.error(f"画像を読み込めませんでした。JPEGまたはPNG画像を選び直してください。詳細: {exc}")
-        st.stop()
-
+    original_image = Image.open(io.BytesIO(upload_bytes)).convert("RGB")
     base_image = resize_with_aspect_ratio(original_image, TARGET_SIZE)
     display_width, display_height = base_image.size
 
@@ -485,7 +457,7 @@ if uploaded_file:
     # PHASE: UPLOAD
     # -------------------------------------------------
     if st.session_state.phase == "upload":
-        st.image(base_image, caption="アップロード画像", use_container_width=True)
+        st.image(base_image, caption="アップロード画像", width=460)
         col1, col2 = st.columns(2)
         with col1:
             if st.button("✂️ 検出エリアを編集（除外設定）", use_container_width=True):
@@ -504,7 +476,6 @@ if uploaded_file:
     elif st.session_state.phase == "edit":
         st.subheader("除外エリアの設定（2点クリックで四角形を作成）")
         edit_img = apply_masks(base_image.copy(), st.session_state.mask_rects)
-        st.image(edit_img, caption="アップロード画像（除外エリア編集中）", use_container_width=True)
 
         if st.session_state.temp_point:
             draw = ImageDraw.Draw(edit_img)
@@ -557,75 +528,139 @@ if uploaded_file:
     # PHASE: DETECT
     # -------------------------------------------------
     elif st.session_state.phase == "detect":
-        st.subheader("検出結果の確認と補正")
-
         if st.session_state.auto_boxes is None:
             inference_img = apply_masks(base_image.copy(), st.session_state.mask_rects)
             with st.spinner("AIがパイプを検出中..."):
                 results = model.predict(
                     inference_img, conf=0.5, max_det=2000, verbose=False
                 )
-                # 検出数・信頼度の詳細表示は画面に出さず、検出位置だけを保持する
+                st.session_state.auto_boxes = [
+                    box.xyxy[0].cpu().numpy().tolist()
+                    for box in results[0].boxes
+                ]
 
-                boxes = []
-                for box in results[0].boxes:
-                    xyxy = box.xyxy[0].cpu().numpy().tolist()
-                    boxes.append(xyxy)
-                st.session_state.auto_boxes = boxes
-
-        pointer_size = st.slider(
-            "検出ポイントのサイズ",
-            min_value=4,
-            max_value=30,
-            value=13,
-            step=1,
-            help="画像上に表示する検出ポイントの大きさを変更します。",
-        )
+        image_col, control_col = st.columns([1.25, 1], gap="medium")
+        with control_col:
+            pointer_size = st.slider(
+                "ポイントサイズ", min_value=4, max_value=30,
+                value=13, step=1,
+                help="画像上に表示する検出ポイントの大きさ",
+                key="detect_pointer_size",
+            )
         erase_threshold = max(12, pointer_size * 2)
 
         display_np = np.array(base_image.copy())
         for rect in st.session_state.mask_rects:
             cv2.rectangle(
-                display_np,
-                (int(rect[0]), int(rect[1])),
-                (int(rect[2]), int(rect[3])),
-                (40, 40, 40),
-                -1,
+                display_np, (int(rect[0]), int(rect[1])),
+                (int(rect[2]), int(rect[3])), (40, 40, 40), -1,
             )
-
         for x1, y1, x2, y2 in st.session_state.auto_boxes:
             cx, cy = int((x1 + x2) / 2), int((y1 + y2) / 2)
             cv2.circle(display_np, (cx, cy), pointer_size, (255, 255, 0), -1)
             cv2.circle(display_np, (cx, cy), pointer_size + 1, (0, 0, 0), 1)
-
         for px, py in st.session_state.points:
             cv2.circle(display_np, (int(px), int(py)), pointer_size, (255, 0, 0), -1)
             cv2.circle(display_np, (int(px), int(py)), pointer_size + 1, (255, 255, 255), 1)
 
         total_pipes = len(st.session_state.auto_boxes) + len(st.session_state.points)
-        st.success(
-            f"合計：**{total_pipes}** 本 "
-            f"(AI自動: {len(st.session_state.auto_boxes)} / "
-            f"手動追加: {len(st.session_state.points)})"
-        )
 
-        col_ctrl1, col_ctrl2 = st.columns([1, 2])
-        with col_ctrl1:
-            mode = st.radio(
-                "クリック操作を選択:",
-                ["📍 ポイント追加", "🧽 消しゴム（クリックで削除）"],
+        with image_col:
+            # クリック可能な画像ウィジェットを表示画像として使用（二重表示しない）
+            fix_coords = streamlit_image_coordinates(
+                Image.fromarray(display_np), key="manual_fix", width=520
             )
-            if st.button("🔄 全リセット（手動追加分のみ）"):
+
+        with control_col:
+            st.success(
+                f"合計：{total_pipes}本（AI自動：{len(st.session_state.auto_boxes)} / "
+                f"手動追加：{len(st.session_state.points)}）"
+            )
+            mode = st.radio(
+                "操作", ["📍 ポイント追加", "🧽 消しゴム"],
+                horizontal=True, label_visibility="collapsed",
+                key="detect_edit_mode",
+            )
+            if st.button("🔄 手動追加分を全リセット", use_container_width=True):
                 st.session_state.points = []
-                set_flash("手動追加したポイントをすべてリセットしました。")
                 st.rerun()
 
-        st.caption("下の検出結果画像をクリックして、ポイントの追加・削除を行えます。")
-        fix_coords = streamlit_image_coordinates(
-            Image.fromarray(display_np),
-            key="manual_fix",
-            width=display_width,
-        )
+            locations = load_locations()
+            group_col, location_col = st.columns([0.8, 1.2])
+            with group_col:
+                group_name = st.text_input("グループ", value="A")
+            with location_col:
+                location_name = st.selectbox(
+                    "場所",
+                    options=locations,
+                    index=None,
+                    placeholder="場所を入力／過去の場所から選択",
+                    accept_new_options=True,
+                    key="location_input_or_select",
+                )
+            user_comment = st.text_input("備考（任意）", placeholder="備考")
+
+            if st.button("💾 判定結果を保存", type="primary", use_container_width=True):
+                if not group_name.strip():
+                    st.error("グループ名を入力してください。")
+                elif not location_name or not str(location_name).strip():
+                    st.error("場所を入力するか、過去の場所を選択してください。")
+                else:
+                    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    record = {
+                        "日時": timestamp,
+                        "グループ": group_name.strip(),
+                        "場所": str(location_name).strip(),
+                        "AI検出数": len(st.session_state.auto_boxes),
+                        "手動追加数": len(st.session_state.points),
+                        "最終合計": total_pipes,
+                        "備考": user_comment.strip(),
+                    }
+                    append_result(record)
+                    add_location(str(location_name).strip())
+
+                    image_buffer = io.BytesIO()
+                    Image.fromarray(display_np).save(image_buffer, format="PNG")
+                    html_text = make_html_report(record, image_buffer.getvalue())
+                    reports_dir = DATA_DIR / "reports"
+                    reports_dir.mkdir(parents=True, exist_ok=True)
+                    internal_name = internal_report_basename(record)
+                    (reports_dir / f"{internal_name}.html").write_text(
+                        html_text, encoding="utf-8"
+                    )
+
+                    st.session_state.saved_zip_data = create_saved_record_export(record)
+                    st.session_state.saved_filename = f"{export_basename(record)}.zip"
+                    st.session_state.zip_downloaded = False
+                    st.session_state.saved_message = (
+                        "判定結果を保存しました。ZIPには保存済みの全検出結果を含めます。"
+                        "ダウンロード後は検出結果データを消去し、過去の場所は残します。"
+                    )
+                    st.rerun()
+
+            if st.session_state.saved_zip_data and not st.session_state.zip_downloaded:
+                st.success(st.session_state.saved_message or "保存しました。")
+                st.download_button(
+                    "⬇️ CSV＋検出結果HTMLをダウンロード",
+                    data=st.session_state.saved_zip_data,
+                    file_name=st.session_state.saved_filename,
+                    mime="application/zip",
+                    type="primary",
+                    key="download_detection_archive",
+                    on_click="ignore",
+                    use_container_width=True,
+                )
+                if st.button("🗑️ ダウンロード後に検出結果を削除", use_container_width=True):
+                    clear_detection_data_after_download()
+                    st.rerun()
+            elif st.session_state.zip_downloaded:
+                st.success("検出結果データを削除しました。")
+
+            if st.button("⏮️ 次の画像へ", use_container_width=True):
+                reset_current_image()
+                set_flash("次の画像を選択できる状態に戻しました。")
+                st.rerun()
+
         if fix_coords:
             curr_p = (fix_coords["x"], fix_coords["y"])
             if curr_p != st.session_state.last_processed_click:
@@ -652,95 +687,6 @@ if uploaded_file:
                             ) ** 0.5 > erase_threshold
                         ]
                 st.rerun()
-
-        # -------------------------------------------------
-        # 保存情報
-        # -------------------------------------------------
-        st.markdown("---")
-        st.subheader("保存情報")
-
-        # CSVから読み込んだ場所も、通常の保存済み場所も選択肢に表示
-        locations = load_locations()
-        col1, col2 = st.columns(2)
-        with col1:
-            group_name = st.text_input("グループ名（自由に変更できます）", value="A")
-        with col2:
-            location_choice = st.selectbox(
-                "過去の場所から選択（任意）",
-                ["新しい場所を入力"] + locations,
-            )
-
-        if location_choice == "新しい場所を入力":
-            location_name = st.text_input(
-                "場所", placeholder="例：倉庫1、屋外置き場"
-            )
-        else:
-            location_name = location_choice
-            st.text_input("選択した場所", value=location_name, disabled=True)
-
-        user_comment = st.text_area("備考")
-
-        if st.button("💾 判定結果を保存", type="primary", use_container_width=True):
-            if not group_name.strip():
-                st.error("グループ名を入力してください。")
-            elif not location_name.strip():
-                st.error("場所を入力するか、過去の場所を選択してください。")
-            else:
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                record = {
-                    "日時": timestamp,
-                    "グループ": group_name.strip(),
-                    "場所": location_name.strip(),
-                    "AI検出数": len(st.session_state.auto_boxes),
-                    "手動追加数": len(st.session_state.points),
-                    "最終合計": total_pipes,
-                    "備考": user_comment.strip(),
-                }
-
-                # 画像ファイルはローカルのdata/images等には保存しない
-                append_result(record)
-                add_location(location_name.strip())
-
-                # 画像ファイル単体は保存せず、HTMLファイル内に画像を埋め込む
-                image_buffer = io.BytesIO()
-                Image.fromarray(display_np).save(image_buffer, format="PNG")
-                image_bytes = image_buffer.getvalue()
-                html_text = make_html_report(record, image_bytes)
-
-                reports_dir = DATA_DIR / "reports"
-                reports_dir.mkdir(parents=True, exist_ok=True)
-                export_name = export_basename(record)
-                (reports_dir / f"{export_name}.html").write_text(
-                    html_text, encoding="utf-8"
-                )
-
-                st.session_state.saved_zip_data = create_saved_record_export(record)
-                st.session_state.saved_filename = f"{export_name}_CSV_HTML.zip"
-                st.session_state.zip_downloaded = False
-                st.session_state.saved_message = (
-                    "判定結果を保存しました。ダウンロードする際に、ZIPファイルには"
-                    "保存済みの全検出結果を含めます。必要ないデータは"
-                    "「保存データを確認する」から削除してからダウンロードを行ってください。"
-                    "なおZIPファイルにはCSVとHTMLファイルがあります。"
-                )
-                st.rerun()
-
-        if st.session_state.saved_zip_data and not st.session_state.zip_downloaded:
-            st.success(st.session_state.saved_message or "保存しました。")
-            st.download_button(
-                "⬇️ CSV＋検出結果HTMLをダウンロード（ZIP）",
-                data=st.session_state.saved_zip_data,
-                file_name=st.session_state.saved_filename,
-                mime="application/zip",
-                type="primary",
-                on_click="ignore",
-                key="download_saved_result_zip",
-            )
-
-        if st.button("⏮️ 次の画像へ"):
-            reset_current_image()
-            set_flash("次の画像を選択できる状態に戻しました。")
-            st.rerun()
 
 else:
     st.info("パイプの画像を1枚選択してください。")
