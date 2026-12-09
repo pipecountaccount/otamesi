@@ -129,6 +129,11 @@ def show_flash():
         st.session_state.flash_message = None
 
 
+def clear_flash_on_page_change():
+    """別画面へ移動したとき、直前画面の通知を持ち越さない。"""
+    st.session_state.flash_message = None
+
+
 def clear_detection_data_after_download():
     """ZIPのダウンロード操作後、検出結果だけを消去し、場所一覧は保持する。"""
     if CSV_PATH.exists():
@@ -431,7 +436,12 @@ if not st.session_state.authenticated:
     st.stop()
 
 model = load_model()
-page = st.sidebar.radio("画面", ["画像を判定する", "保存データを確認する"])
+page = st.sidebar.radio(
+    "画面",
+    ["画像を判定する", "保存データを確認する", "場所の管理"],
+    key="main_page_navigation",
+    on_change=clear_flash_on_page_change,
+)
 if st.sidebar.button("ログアウト"):
     st.session_state.authenticated = False
     st.rerun()
@@ -450,10 +460,8 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-if st.session_state.phase != "detect":
-    st.title("PINEAPPLE 🍍")
-    show_flash()
-else:
+if page == "画像を判定する" and st.session_state.phase == "detect":
+    # 検出結果画面だけアップロード欄を隠す。他画面の表示には影響させない。
     st.markdown(
         """
         <style>
@@ -462,48 +470,90 @@ else:
         """,
         unsafe_allow_html=True,
     )
+else:
+    st.title("PINEAPPLE 🍍")
+    if page == "画像を判定する":
+        show_flash()
 
 
 # -------------------------------------------------
-# 5. 保存データ確認画面
+# 5. 場所の管理画面（検出・保存データ画面から独立）
 # -------------------------------------------------
-if page == "保存データを確認する":
-    st.header("保存データの確認")
+if page == "場所の管理":
+    st.header("場所の管理")
+    show_flash()
 
+    st.subheader("場所を追加")
+    with st.form("add_location_form", clear_on_submit=True):
+        new_location = st.text_input("追加する場所の名前", placeholder="例：倉庫A")
+        add_submitted = st.form_submit_button("場所を追加", type="primary")
+    if add_submitted:
+        cleaned = new_location.strip()
+        if not cleaned:
+            st.error("場所の名前を入力してください。")
+        else:
+            existing = load_locations()
+            if cleaned in existing:
+                st.warning("その場所はすでに登録されています。")
+            else:
+                add_location(cleaned)
+                set_flash(f"場所「{cleaned}」を追加しました。")
+                st.rerun()
+
+    st.divider()
     st.subheader("場所をCSVから一括登録")
     st.caption("CSVの「場所」列、または1列目に場所を記入してください。")
     locations_csv = st.file_uploader(
-        "場所一覧のCSVファイル",
-        type=["csv"],
-        key="locations_csv_uploader",
+        "場所一覧のCSVファイル", type=["csv"], key="locations_csv_uploader"
     )
-    if locations_csv is not None:
-        if st.button("CSVの場所を登録する", key="import_locations_button"):
-            try:
-                added, total = import_locations_from_csv(locations_csv.getvalue())
-                set_flash(f"{total}件の場所を読み込みました。新規登録は{added}件です。")
-                st.rerun()
-            except Exception as exc:
-                st.error(f"CSVを読み込めませんでした: {exc}")
+    if locations_csv is not None and st.button("CSVの場所を登録する", key="import_locations_button"):
+        try:
+            added, total = import_locations_from_csv(locations_csv.getvalue())
+            set_flash(f"{total}件の場所を読み込みました。新規登録は{added}件です。")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"CSVを読み込めませんでした: {exc}")
 
     st.divider()
-    st.subheader("過去に登録した場所の管理")
     saved_locations = load_locations()
+    with st.expander("登録済みの場所", expanded=True):
+        st.caption(f"現在 {len(saved_locations)} 件の場所が登録されています。")
+        if saved_locations:
+            st.dataframe(
+                [{"登録済みの場所": location} for location in saved_locations],
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("登録済みの場所はありません。")
+
+    st.divider()
+    st.subheader("場所の削除")
     if saved_locations:
         selected_locations = st.multiselect(
             "削除する場所を複数選択してください",
             options=saved_locations,
             key="locations_to_delete",
         )
-        if st.button("🗑️ 選択した場所をまとめて削除", disabled=not selected_locations):
+        if st.button(
+            "🗑️ 選択した場所をまとめて削除",
+            disabled=not selected_locations,
+        ):
             removed = delete_locations(selected_locations)
             st.session_state.pop("locations_to_delete", None)
-            set_flash(f"過去の場所を{removed}件削除しました。")
+            set_flash(f"場所を{removed}件削除しました。")
             st.rerun()
     else:
-        st.info("登録済みの場所はありません。")
+        st.caption("削除できる場所はありません。")
+    st.stop()
 
-    st.divider()
+
+# -------------------------------------------------
+# 6. 保存データ確認画面
+# -------------------------------------------------
+if page == "保存データを確認する":
+    st.header("保存データの確認")
+    show_flash()
     records = load_results()
 
     if not records:
@@ -525,50 +575,82 @@ if page == "保存データを確認する":
         )
         original_index, record = indexed_records[selected]
         st.subheader("選択したデータの内容")
-        st.dataframe([record], use_container_width=True)
+        # 既存CSVの列構成に左右されず、記録番号を表示用に付与する。
+        record_table = {
+            "日時": record.get("日時", ""),
+            "グループ": record.get("グループ", ""),
+            "場所": record.get("場所", ""),
+            "AI検出数": record.get("AI検出数", ""),
+            "手動追加数": record.get("手動追加数", ""),
+            "最終合計": record.get("最終合計", ""),
+            "備考": record.get("備考", ""),
+            "記録": f"記録{original_index + 1}",
+        }
+        st.dataframe([record_table], use_container_width=True, hide_index=True)
 
         st.subheader("保存データの編集")
         saved_image_bytes = get_saved_image_bytes(record)
-        image_col, edit_col = st.columns([1.3, 1], gap="large")
+        # 狭い画面では画像の下に編集フォームを配置する。
+        st.markdown(
+            """
+            <style>
+            @media (max-width: 1100px) {
+                .st-key-saved_record_editor_layout [data-testid="stHorizontalBlock"] {
+                    flex-direction: column !important;
+                    align-items: stretch !important;
+                    gap: 1rem !important;
+                }
+                .st-key-saved_record_editor_layout [data-testid="column"] {
+                    width: 100% !important;
+                    min-width: 100% !important;
+                    flex: 1 1 100% !important;
+                }
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+        with st.container(key="saved_record_editor_layout"):
+            image_col, edit_col = st.columns([1.3, 1], gap="large")
 
-        with image_col:
-            if saved_image_bytes:
-                # 編集欄と並べて確認できるよう、画像の表示幅を制限する
-                st.image(
-                    saved_image_bytes,
-                    caption="保存済みの判定結果画像",
-                    width=520,
-                )
-            else:
-                st.info("この記録には判定結果画像が残っていないため、画像を表示できません。")
+            with image_col:
+                if saved_image_bytes:
+                    # 編集欄と並べて確認できるよう、画像の表示幅を制限する
+                    st.image(
+                        saved_image_bytes,
+                        caption="保存済みの判定結果画像",
+                        width=520,
+                    )
+                else:
+                    st.info("この記録には判定結果画像が残っていないため、画像を表示できません。")
 
-        with edit_col:
-            with st.form(key=f"edit_saved_record_{original_index}"):
-                edit_group = st.text_input(
-                    "グループ", value=str(record.get("グループ", "")),
-                    key=f"edit_group_{original_index}",
-                )
-                edit_location = st.text_input(
-                    "場所", value=str(record.get("場所", "")),
-                    key=f"edit_location_{original_index}",
-                )
-                edit_ai_count = st.number_input(
-                    "AI検出数", min_value=0, step=1,
-                    value=max(0, int(record.get("AI検出数") or 0)),
-                    key=f"edit_ai_{original_index}",
-                )
-                edit_manual_count = st.number_input(
-                    "手動追加数", min_value=0, step=1,
-                    value=max(0, int(record.get("手動追加数") or 0)),
-                    key=f"edit_manual_{original_index}",
-                )
-                edit_comment = st.text_area(
-                    "備考", value=str(record.get("備考", "")),
-                    key=f"edit_comment_{original_index}",
-                    height=110,
-                )
-                st.caption(f"最終合計：{int(edit_ai_count) + int(edit_manual_count)} 本")
-                save_edit = st.form_submit_button("変更内容を保存", type="primary")
+            with edit_col:
+                with st.form(key=f"edit_saved_record_{original_index}"):
+                    edit_group = st.text_input(
+                        "グループ", value=str(record.get("グループ", "")),
+                        key=f"edit_group_{original_index}",
+                    )
+                    edit_location = st.text_input(
+                        "場所", value=str(record.get("場所", "")),
+                        key=f"edit_location_{original_index}",
+                    )
+                    edit_ai_count = st.number_input(
+                        "AI検出数", min_value=0, step=1,
+                        value=max(0, int(record.get("AI検出数") or 0)),
+                        key=f"edit_ai_{original_index}",
+                    )
+                    edit_manual_count = st.number_input(
+                        "手動追加数", min_value=0, step=1,
+                        value=max(0, int(record.get("手動追加数") or 0)),
+                        key=f"edit_manual_{original_index}",
+                    )
+                    edit_comment = st.text_area(
+                        "備考", value=str(record.get("備考", "")),
+                        key=f"edit_comment_{original_index}",
+                        height=110,
+                    )
+                    st.caption(f"最終合計：{int(edit_ai_count) + int(edit_manual_count)} 本")
+                    save_edit = st.form_submit_button("変更内容を保存", type="primary")
 
         if save_edit:
             if not edit_group.strip() or not edit_location.strip():
@@ -787,9 +869,13 @@ if upload_bytes:
                 f"合計：{total_pipes}本（AI自動：{len(st.session_state.auto_boxes)} / "
                 f"手動追加：{len(st.session_state.points)}）"
             )
-            # クリック可能な画像ウィジェットを表示画像として使用（二重表示しない）
+            # 画像をカラム幅に合わせて表示し、コンポーネントが返す
+            # 実際の表示幅・高さを使って元画像座標へ換算する。
+            # 固定幅520pxによる画面幅・ブラウザ倍率依存のずれを避ける。
             fix_coords = streamlit_image_coordinates(
-                Image.fromarray(display_np), key="manual_fix", width=520
+                Image.fromarray(display_np),
+                key="manual_fix",
+                use_column_width="always",
             )
 
         # 下段：保存項目を画面幅いっぱいに配置
@@ -852,22 +938,50 @@ if upload_bytes:
             st.rerun()
 
         if fix_coords:
-            curr_p = (fix_coords["x"], fix_coords["y"])
-            if curr_p != st.session_state.last_processed_click:
-                st.session_state.last_processed_click = curr_p
+            # streamlit-image-coordinates は表示画像上の座標と、
+            # クリック時点の表示幅・高さを返す。元画像のサイズへX/Y別々に換算する。
+            raw_x = float(fix_coords.get("x", 0))
+            raw_y = float(fix_coords.get("y", 0))
+            rendered_width = float(fix_coords.get("width") or display_width)
+            rendered_height = float(fix_coords.get("height") or display_height)
+
+            # 同じ場所を続けてクリックした場合も、別イベントとして処理する。
+            click_signature = (
+                round(raw_x, 3),
+                round(raw_y, 3),
+                fix_coords.get("unix_time", fix_coords.get("timestamp")),
+            )
+            if click_signature != st.session_state.last_processed_click:
+                st.session_state.last_processed_click = click_signature
+
+                scale_x = display_width / max(rendered_width, 1.0)
+                scale_y = display_height / max(rendered_height, 1.0)
+                curr_p = (
+                    int(round(raw_x * scale_x)),
+                    int(round(raw_y * scale_y)),
+                )
+                curr_p = (
+                    min(max(curr_p[0], 0), display_width - 1),
+                    min(max(curr_p[1], 0), display_height - 1),
+                )
+
                 if "追加" in mode:
                     st.session_state.points.append(curr_p)
                 else:
+                    # クリック座標と検出枠・手動ポイントはすべて元画像座標系。
+                    # 消しゴム半径も再スケーリングしない。
                     hit_detected = False
                     new_auto = []
                     for box in st.session_state.auto_boxes:
-                        bx, by = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+                        bx = (box[0] + box[2]) / 2
+                        by = (box[1] + box[3]) / 2
                         dist = ((curr_p[0] - bx) ** 2 + (curr_p[1] - by) ** 2) ** 0.5
-                        if dist < erase_threshold and not hit_detected:
+                        if dist <= erase_threshold and not hit_detected:
                             hit_detected = True
                             continue
                         new_auto.append(box)
                     st.session_state.auto_boxes = new_auto
+
                     if not hit_detected:
                         st.session_state.points = [
                             point for point in st.session_state.points
