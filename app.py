@@ -236,10 +236,16 @@ def export_basename(record):
 
 
 def make_all_html_report(records):
-    """保存済みの全レコードを一覧表示するHTMLレポートを作成する。"""
+    """保存済み全レコードを、左の記録ナビゲーションから移動できるHTMLにする。"""
     sections = []
-    reports_dir = DATA_DIR / "reports"
+    nav_links = []
+
     for number, record in enumerate(records, start=1):
+        record_id = f"record-{number}"
+        date_text = escape(str(record.get("日時", "")))
+        group_text = escape(str(record.get("グループ", "")))
+        location_text = escape(str(record.get("場所", "")))
+
         rows = [
             ("日時", record.get("日時", "")),
             ("グループ", record.get("グループ", "")),
@@ -254,34 +260,34 @@ def make_all_html_report(records):
             for key, value in rows
         )
 
-        # 保存済みの個別HTMLから画像を引き継ぐ（旧ファイル名にも対応）
-        image_html = ""
-        legacy_dt = safe_filename_part(record.get("日時", ""), "no_date")
-        legacy_loc = safe_filename_part(record.get("場所", ""), "no_location")
-        current_base = export_basename(record)
-        previous_base = current_base.rsplit("_", 1)[0]
-        candidates = [
-            reports_dir / f"{current_base}.html",
-            reports_dir / f"{legacy_dt}_{legacy_loc}.html",
-            reports_dir / f"{previous_base}.html",
-        ]
-        for report_path in candidates:
-            if report_path.exists():
-                old_html = report_path.read_text(encoding="utf-8")
-                match = re.search(r'src="data:image/png;base64,([^"]+)"', old_html)
-                if match:
-                    image_html = (
-                        '<h3>検出結果の画像</h3>'
-                        f'<img alt="検出結果の画像" src="data:image/png;base64,{match.group(1)}">'
-                    )
-                    break
+        image_bytes = get_saved_image_bytes(record)
+        if image_bytes:
+            encoded_image = base64.b64encode(image_bytes).decode("ascii")
+            image_html = (
+                '<div class="record-image"><h3>検出結果の画像</h3>'
+                f'<img alt="検出結果の画像" src="data:image/png;base64,{encoded_image}"></div>'
+            )
+        else:
+            image_html = (
+                '<div class="record-image"><h3>検出結果の画像</h3>'
+                '<p>この記録には検出結果画像が保存されていません。</p></div>'
+            )
+
+        nav_links.append(
+            f'<a href="#{record_id}"><strong>記録 {number}</strong>'
+            f'<span>{date_text}</span><span>{location_text}</span></a>'
+        )
         sections.append(
-            f'<section class="record"><h2>記録 {number}</h2>'
-            f'<div class="record-content"><div class="record-table"><table>{table_rows}</table></div>'
-            f'<div class="record-image">{image_html}</div></div></section>'
+            f'<section class="record" id="{record_id}">'
+            f'<h2>記録 {number}</h2>'
+            f'<div class="record-content">'
+            f'<div class="record-table"><table>{table_rows}</table></div>'
+            f'{image_html}</div></section>'
         )
 
     body = "\n".join(sections) if sections else "<p>保存データはありません。</p>"
+    navigation = "\n".join(nav_links) if nav_links else "<p>記録はありません。</p>"
+
     return f"""<!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -289,21 +295,55 @@ def make_all_html_report(records):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PINEAPPLE 保存データ一覧</title>
 <style>
-body {{ font-family: sans-serif; max-width: 820px; margin: 22px auto; padding: 0 14px; color: #222; font-size: 14px; }}
-h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 8px; font-size: 1.45rem; }}
-section.record {{ margin: 26px 0; padding: 16px 18px 20px; border: 2px solid #9ca3af; border-radius: 10px; page-break-inside: avoid; background: #fff; }}
-section.record h2 {{ margin: 0 0 12px; padding-bottom: 9px; border-bottom: 2px solid #64748b; font-size: 1.15rem; }}
-table {{ border-collapse: collapse; width: auto; min-width: 340px; max-width: 620px; margin: 10px 0 16px; font-size: 13px; }}
-th, td {{ border: 1px solid #cbd5e1; padding: 5px 8px; text-align: left; }}
-th {{ width: 125px; background: #f3f4f6; }}
-img {{ display: block; max-width: min(100%, 460px); max-height: 300px; object-fit: contain; margin: 12px 0; border: 1px solid #ddd; }}
+* {{ box-sizing: border-box; }}
+html {{ scroll-behavior: smooth; scroll-padding-top: 18px; }}
+body {{ margin: 0; color: #222; font-family: sans-serif; font-size: 14px; background: #f8fafc; }}
+.page-layout {{ display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100vh; }}
+.sidebar {{ position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 20px 14px; background: #eef2f7; border-right: 1px solid #cbd5e1; }}
+.sidebar h2 {{ margin: 0 0 8px; font-size: 1.1rem; }}
+.sidebar .count {{ color: #555; margin: 0 0 14px; }}
+.sidebar a {{ display: block; margin: 8px 0; padding: 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: white; color: #1d4ed8; text-decoration: none; overflow-wrap: anywhere; }}
+.sidebar a:hover {{ background: #e0f2fe; }}
+.sidebar a span {{ display: block; margin-top: 4px; color: #475569; font-size: 12px; }}
+main {{ min-width: 0; max-width: 1500px; width: 100%; margin: 0 auto; padding: 22px; }}
+h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 9px; font-size: 1.5rem; }}
+.record {{ margin: 22px 0; padding: 16px; border: 2px solid #9ca3af; border-radius: 10px; background: white; scroll-margin-top: 16px; break-inside: avoid; }}
+.record h2 {{ margin: 0 0 14px; padding-bottom: 9px; border-bottom: 2px solid #64748b; font-size: 1.15rem; }}
+.record-content {{ display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }}
+.record-table, .record-image {{ min-width: 0; }}
+table {{ border-collapse: collapse; width: 100%; table-layout: fixed; margin: 0; font-size: 13px; overflow-wrap: anywhere; }}
+th, td {{ border: 1px solid #cbd5e1; padding: 7px 8px; text-align: left; }}
+th {{ width: 36%; background: #f3f4f6; }}
+.record-image h3 {{ margin: 0 0 8px; font-size: 1rem; }}
+.record-image img {{ display: block; width: 100%; max-height: 520px; object-fit: contain; object-position: top left; border: 1px solid #ddd; }}
+.record-image p {{ color: #666; }}
+@media (max-width: 850px) {{
+  .page-layout {{ grid-template-columns: 1fr; }}
+  .sidebar {{ position: relative; height: auto; max-height: 260px; border-right: 0; border-bottom: 1px solid #cbd5e1; }}
+  main {{ padding: 14px; }}
+  .record-content {{ grid-template-columns: 1fr; }}
+}}
+@media print {{
+  .page-layout {{ display: block; }}
+  .sidebar {{ display: none; }}
+  main {{ max-width: none; padding: 0; }}
+  .record-content {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+  .record {{ break-inside: avoid; }}
+}}
 </style>
 </head>
 <body>
-<h1>PINEAPPLE 検出結果一覧</h1>
-<p>保存件数：{len(records)} 件</p>
-<div class="records-grid">
-{body}
+<div class="page-layout">
+  <aside class="sidebar">
+    <h2>記録一覧</h2>
+    <p class="count">保存件数：{len(records)} 件</p>
+    {navigation}
+  </aside>
+  <main>
+    <h1>PINEAPPLE 検出結果一覧</h1>
+    <p>左側の記録名を押すと、該当する記録まで移動します。</p>
+    {body}
+  </main>
 </div>
 </body>
 </html>"""
