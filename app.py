@@ -1,4 +1,5 @@
 import base64
+import csv
 import hashlib
 import io
 import re
@@ -9,6 +10,7 @@ from html import escape
 import cv2
 import numpy as np
 import streamlit as st
+import streamlit.components.v1 as components
 from PIL import Image, ImageDraw
 from ultralytics import YOLO
 from streamlit_image_coordinates import streamlit_image_coordinates
@@ -38,7 +40,6 @@ def load_model():
     return YOLO("last_openvino_model")
 
 
-model = load_model()
 TARGET_SIZE = 960
 
 # -------------------------------------------------
@@ -59,6 +60,10 @@ DEFAULTS = {
     "zip_downloaded": False,
     "flash_message": None,
     "flash_kind": "success",
+    "authenticated": False,
+    "upload_bytes": None,
+    "upload_name": None,
+    "upload_widget_version": 0,
 }
 
 for key, value in DEFAULTS.items():
@@ -87,7 +92,7 @@ def resize_with_aspect_ratio(img, target_max_side):
     return img.resize(new_size, Image.Resampling.LANCZOS)
 
 
-def reset_current_image():
+def reset_current_image(clear_upload=True):
     """次の画像に進むため、画像ごとの状態を初期化する"""
     st.session_state.phase = "upload"
     st.session_state.mask_rects = []
@@ -96,6 +101,10 @@ def reset_current_image():
     st.session_state.points = []
     st.session_state.auto_boxes = None
     st.session_state.current_upload_id = None
+    if clear_upload:
+        st.session_state.upload_bytes = None
+        st.session_state.upload_name = None
+        st.session_state.upload_widget_version += 1
     st.session_state.saved_zip_data = None
     st.session_state.saved_filename = None
     st.session_state.saved_message = None
@@ -163,12 +172,28 @@ def make_html_report(record, image_bytes=None):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PINEAPPLE 検出結果レポート</title>
 <style>
-body {{ font-family: sans-serif; max-width: 900px; margin: 30px auto; padding: 0 18px; color: #222; }}
-h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 10px; }}
-table {{ border-collapse: collapse; width: 100%; margin: 20px 0; }}
-th, td {{ border: 1px solid #ccc; padding: 10px; text-align: left; }}
-th {{ width: 30%; background: #f3f4f6; }}
-img {{ display: block; max-width: 100%; height: auto; margin: 20px auto; border: 1px solid #ddd; }}
+body {{ font-family: sans-serif; max-width: 1760px; margin: 22px auto; padding: 0 18px; color: #222; font-size: 14px; }}
+h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 8px; font-size: 1.45rem; }}
+.records-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 20px; align-items: start; }}
+section.record {{ min-width: 0; margin: 0; padding: 14px; border: 2px solid #9ca3af; border-radius: 10px; page-break-inside: avoid; background: #fff; }}
+section.record h2 {{ margin: 0 0 12px; padding-bottom: 9px; border-bottom: 2px solid #64748b; font-size: 1.15rem; }}
+.record-content {{ display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 12px; align-items: start; }}
+.record-table, .record-image {{ min-width: 0; }}
+table {{ border-collapse: collapse; width: 100%; table-layout: fixed; margin: 0; font-size: 12px; overflow-wrap: anywhere; }}
+th, td {{ border: 1px solid #cbd5e1; padding: 5px 6px; text-align: left; }}
+th {{ width: 38%; background: #f3f4f6; }}
+.record-image h3 {{ margin: 0 0 8px; font-size: 0.95rem; }}
+.record-image img {{ display: block; width: 100%; max-width: 100%; max-height: 310px; object-fit: contain; margin: 0; border: 1px solid #ddd; }}
+.record-image p {{ margin: 0; font-size: 12px; color: #666; }}
+@media (max-width: 700px) {{
+  .records-grid {{ grid-template-columns: 1fr; }}
+  .record-content {{ grid-template-columns: 1fr; }}
+}}
+@media print {{
+  body {{ max-width: none; }}
+  .records-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }}
+  section.record {{ break-inside: avoid; }}
+}}
 .total {{ font-size: 1.5rem; font-weight: bold; }}
 </style>
 </head>
@@ -246,7 +271,9 @@ def make_all_html_report(records):
                     )
                     break
         sections.append(
-            f'<section><h2>記録 {number}</h2><table>{table_rows}</table>{image_html}</section>'
+            f'<section class="record"><h2>記録 {number}</h2>'
+            f'<div class="record-content"><div class="record-table"><table>{table_rows}</table></div>'
+            f'<div class="record-image">{image_html}</div></div></section>'
         )
 
     body = "\n".join(sections) if sections else "<p>保存データはありません。</p>"
@@ -257,21 +284,102 @@ def make_all_html_report(records):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PINEAPPLE 保存データ一覧</title>
 <style>
-body {{ font-family: sans-serif; max-width: 1000px; margin: 30px auto; padding: 0 18px; color: #222; }}
-h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 10px; }}
-section {{ margin: 28px 0; page-break-inside: avoid; }}
-table {{ border-collapse: collapse; width: 100%; margin: 12px 0 24px; }}
-th, td {{ border: 1px solid #ccc; padding: 10px; text-align: left; }}
-th {{ width: 30%; background: #f3f4f6; }}
-img {{ display: block; max-width: 100%; height: auto; margin: 20px auto; border: 1px solid #ddd; }}
+body {{ font-family: sans-serif; max-width: 820px; margin: 22px auto; padding: 0 14px; color: #222; font-size: 14px; }}
+h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 8px; font-size: 1.45rem; }}
+section.record {{ margin: 26px 0; padding: 16px 18px 20px; border: 2px solid #9ca3af; border-radius: 10px; page-break-inside: avoid; background: #fff; }}
+section.record h2 {{ margin: 0 0 12px; padding-bottom: 9px; border-bottom: 2px solid #64748b; font-size: 1.15rem; }}
+table {{ border-collapse: collapse; width: auto; min-width: 340px; max-width: 620px; margin: 10px 0 16px; font-size: 13px; }}
+th, td {{ border: 1px solid #cbd5e1; padding: 5px 8px; text-align: left; }}
+th {{ width: 125px; background: #f3f4f6; }}
+img {{ display: block; max-width: min(100%, 460px); max-height: 300px; object-fit: contain; margin: 12px 0; border: 1px solid #ddd; }}
 </style>
 </head>
 <body>
 <h1>PINEAPPLE 検出結果一覧</h1>
 <p>保存件数：{len(records)} 件</p>
+<div class="records-grid">
 {body}
+</div>
 </body>
 </html>"""
+
+
+
+def open_html_in_new_tab(label, html_text, key):
+    """HTMLをBlob URLとして生成し、クリック操作で別タブに開く。"""
+    encoded = base64.b64encode(html_text.encode("utf-8")).decode("ascii")
+    components.html(
+        f"""
+        <a id="{escape(key)}" href="#" style="font-size:16px;">
+            {escape(label)}
+        </a>
+        <script>
+        const link = document.getElementById("{escape(key)}");
+        link.addEventListener("click", function(event) {{
+            event.preventDefault();
+            const binary = atob("{encoded}");
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {{
+                bytes[i] = binary.charCodeAt(i);
+            }}
+            const blob = new Blob([bytes], {{type: "text/html;charset=utf-8"}});
+            const url = URL.createObjectURL(blob);
+            window.open(url, "_blank", "noopener");
+        }});
+        </script>
+        """,
+        height=42,
+    )
+
+
+def get_saved_image_bytes(record):
+    """保存済みの個別HTMLから、埋め込まれた判定画像を取り出す。"""
+    reports_dir = DATA_DIR / "reports"
+    legacy_dt = safe_filename_part(record.get("日時", ""), "no_date")
+    legacy_loc = safe_filename_part(record.get("場所", ""), "no_location")
+    current_base = export_basename(record)
+    candidates = [
+        reports_dir / f"{current_base}.html",
+        reports_dir / f"{legacy_dt}_{legacy_loc}.html",
+        reports_dir / f"{current_base.rsplit('_', 1)[0]}.html",
+    ]
+    for report_path in candidates:
+        if report_path.exists():
+            try:
+                old_html = report_path.read_text(encoding="utf-8")
+                match = re.search(r'src="data:image/png;base64,([^"]+)"', old_html)
+                if match:
+                    return base64.b64decode(match.group(1))
+            except (OSError, ValueError):
+                pass
+    return None
+
+
+def update_saved_record(record_index, updated_record, image_bytes=None):
+    """CSVの指定行を更新し、個別HTMLレポートも更新する。"""
+    records = load_results()
+    if record_index < 0 or record_index >= len(records):
+        return False
+
+    records[record_index] = updated_record
+    fields = [
+        "日時", "グループ", "場所", "AI検出数",
+        "手動追加数", "最終合計", "備考", "画像ファイル名"
+    ]
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with open(CSV_PATH, "w", encoding="utf-8-sig", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(records)
+
+    if image_bytes:
+        reports_dir = DATA_DIR / "reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        report_path = reports_dir / f"{export_basename(updated_record)}.html"
+        report_path.write_text(
+            make_html_report(updated_record, image_bytes), encoding="utf-8"
+        )
+    return True
 
 
 def create_export_zip(record, html_text):
@@ -290,9 +398,43 @@ def create_saved_record_export(record):
     return create_export_zip(record, make_all_html_report(load_results()))
 
 
-# 4. 画面切り替え
+# 4. ログイン
 # -------------------------------------------------
+def get_login_credentials():
+    """Streamlit secretsが設定されていれば優先し、未設定時は仮ログインを使用。"""
+    try:
+        user_id = st.secrets["a"]
+        password = st.secrets["a"]
+        return str(user_id), str(password), False
+    except Exception:
+        return "admin", "pineapple123", True
+
+
+if not st.session_state.authenticated:
+    st.title("PINEAPPLE 🍍")
+    st.subheader("ログイン")
+    with st.form("login_form"):
+        entered_id = st.text_input("ユーザーID")
+        entered_password = st.text_input("パスワード", type="password")
+        submitted = st.form_submit_button("ログイン", type="primary", use_container_width=True)
+    if submitted:
+        correct_id, correct_password, is_demo = get_login_credentials()
+        if entered_id == correct_id and entered_password == correct_password:
+            st.session_state.authenticated = True
+            st.rerun()
+        else:
+            st.error("ユーザーIDまたはパスワードが正しくありません。")
+    _, _, demo_mode = get_login_credentials()
+    if demo_mode:
+        st.caption("初期ログイン：ユーザーID admin / パスワード pineapple123")
+        st.warning("仮ログイン設定です。公開運用前にSecretsで必ず変更してください。")
+    st.stop()
+
+model = load_model()
 page = st.sidebar.radio("画面", ["画像を判定する", "保存データを確認する"])
+if st.sidebar.button("ログアウト"):
+    st.session_state.authenticated = False
+    st.rerun()
 
 st.markdown(
     """
@@ -385,6 +527,71 @@ if page == "保存データを確認する":
         st.subheader("選択したデータの内容")
         st.dataframe([record], use_container_width=True)
 
+        st.subheader("保存データの編集")
+        saved_image_bytes = get_saved_image_bytes(record)
+        image_col, edit_col = st.columns([1.3, 1], gap="large")
+
+        with image_col:
+            if saved_image_bytes:
+                # 編集欄と並べて確認できるよう、画像の表示幅を制限する
+                st.image(
+                    saved_image_bytes,
+                    caption="保存済みの判定結果画像",
+                    width=520,
+                )
+            else:
+                st.info("この記録には判定結果画像が残っていないため、画像を表示できません。")
+
+        with edit_col:
+            with st.form(key=f"edit_saved_record_{original_index}"):
+                edit_group = st.text_input(
+                    "グループ", value=str(record.get("グループ", "")),
+                    key=f"edit_group_{original_index}",
+                )
+                edit_location = st.text_input(
+                    "場所", value=str(record.get("場所", "")),
+                    key=f"edit_location_{original_index}",
+                )
+                edit_ai_count = st.number_input(
+                    "AI検出数", min_value=0, step=1,
+                    value=max(0, int(record.get("AI検出数") or 0)),
+                    key=f"edit_ai_{original_index}",
+                )
+                edit_manual_count = st.number_input(
+                    "手動追加数", min_value=0, step=1,
+                    value=max(0, int(record.get("手動追加数") or 0)),
+                    key=f"edit_manual_{original_index}",
+                )
+                edit_comment = st.text_area(
+                    "備考", value=str(record.get("備考", "")),
+                    key=f"edit_comment_{original_index}",
+                    height=110,
+                )
+                st.caption(f"最終合計：{int(edit_ai_count) + int(edit_manual_count)} 本")
+                save_edit = st.form_submit_button("変更内容を保存", type="primary")
+
+        if save_edit:
+            if not edit_group.strip() or not edit_location.strip():
+                st.error("グループと場所を入力してください。")
+            else:
+                updated_record = dict(record)
+                updated_record.update({
+                    "グループ": edit_group.strip(),
+                    "場所": edit_location.strip(),
+                    "AI検出数": int(edit_ai_count),
+                    "手動追加数": int(edit_manual_count),
+                    "最終合計": int(edit_ai_count) + int(edit_manual_count),
+                    "備考": edit_comment.strip(),
+                })
+                if update_saved_record(original_index, updated_record, saved_image_bytes):
+                    add_location(edit_location.strip())
+                    set_flash("保存データを更新しました。")
+                    st.rerun()
+                else:
+                    st.error("保存データを更新できませんでした。")
+
+        all_html_text = make_all_html_report(records)
+        open_html_in_new_tab("🌐 HTMLを別タブで確認する", all_html_text, "saved_html_tab")
         export_data = create_saved_record_export(record)
         export_name = export_basename(record)
         st.download_button(
@@ -395,11 +602,6 @@ if page == "保存データを確認する":
             type="primary",
             on_click="ignore",
         )
-
-        st.caption("ダウンロード後、必要であれば下のボタンからアプリ内の検出結果を削除できます。")
-        if st.button("🗑️ ダウンロード後に検出結果をすべて削除", key="clear_after_saved_page"):
-            clear_detection_data_after_download()
-            st.rerun()
 
         st.divider()
         st.subheader("保存データの一括削除")
@@ -435,18 +637,22 @@ if page == "保存データを確認する":
 # -------------------------------------------------
 # 6. 画像アップロード
 # -------------------------------------------------
+upload_key = f"pipe_image_uploader_{st.session_state.upload_widget_version}"
 uploaded_file = st.file_uploader(
     "パイプの画像を選択してください",
     type=["jpg", "jpeg", "png"],
-    key="pipe_image_uploader",
+    key=upload_key,
 )
+if uploaded_file is not None:
+    st.session_state.upload_bytes = uploaded_file.getvalue()
+    st.session_state.upload_name = uploaded_file.name
 
-if uploaded_file:
-    upload_bytes = uploaded_file.getvalue()
+upload_bytes = st.session_state.upload_bytes
+if upload_bytes:
     upload_id = hashlib.sha256(upload_bytes).hexdigest()
 
     if st.session_state.current_upload_id != upload_id:
-        reset_current_image()
+        reset_current_image(clear_upload=False)
         st.session_state.current_upload_id = upload_id
 
     original_image = Image.open(io.BytesIO(upload_bytes)).convert("RGB")
@@ -539,7 +745,9 @@ if uploaded_file:
                     for box in results[0].boxes
                 ]
 
-        image_col, control_col = st.columns([1.25, 1], gap="medium")
+        # 上段：左に操作パネル、右に判定結果画像
+        control_col, image_col = st.columns([1, 1.45], gap="medium")
+
         with control_col:
             pointer_size = st.slider(
                 "ポイントサイズ", min_value=4, max_value=30,
@@ -547,6 +755,15 @@ if uploaded_file:
                 help="画像上に表示する検出ポイントの大きさ",
                 key="detect_pointer_size",
             )
+            mode = st.radio(
+                "操作", ["📍 ポイント追加", "🧽 消しゴム"],
+                horizontal=True, label_visibility="collapsed",
+                key="detect_edit_mode",
+            )
+            if st.button("🔄 手動追加分を全リセット", use_container_width=True):
+                st.session_state.points = []
+                st.rerun()
+
         erase_threshold = max(12, pointer_size * 2)
 
         display_np = np.array(base_image.copy())
@@ -566,100 +783,73 @@ if uploaded_file:
         total_pipes = len(st.session_state.auto_boxes) + len(st.session_state.points)
 
         with image_col:
+            st.success(
+                f"合計：{total_pipes}本（AI自動：{len(st.session_state.auto_boxes)} / "
+                f"手動追加：{len(st.session_state.points)}）"
+            )
             # クリック可能な画像ウィジェットを表示画像として使用（二重表示しない）
             fix_coords = streamlit_image_coordinates(
                 Image.fromarray(display_np), key="manual_fix", width=520
             )
 
-        with control_col:
-            st.success(
-                f"合計：{total_pipes}本（AI自動：{len(st.session_state.auto_boxes)} / "
-                f"手動追加：{len(st.session_state.points)}）"
+        # 下段：保存項目を画面幅いっぱいに配置
+        locations = load_locations()
+        group_col, location_col = st.columns([0.8, 1.2])
+        with group_col:
+            group_name = st.text_input("グループ", value="A")
+        with location_col:
+            location_name = st.selectbox(
+                "場所",
+                options=locations,
+                index=None,
+                placeholder="場所を入力／過去の場所から選択",
+                accept_new_options=True,
+                key="location_input_or_select",
             )
-            mode = st.radio(
-                "操作", ["📍 ポイント追加", "🧽 消しゴム"],
-                horizontal=True, label_visibility="collapsed",
-                key="detect_edit_mode",
-            )
-            if st.button("🔄 手動追加分を全リセット", use_container_width=True):
-                st.session_state.points = []
+        user_comment = st.text_input("備考（任意）", placeholder="備考")
+
+        if st.button("💾 判定結果を保存", type="primary", use_container_width=True):
+            if not group_name.strip():
+                st.error("グループ名を入力してください。")
+            elif not location_name or not str(location_name).strip():
+                st.error("場所を入力するか、過去の場所を選択してください。")
+            else:
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                record = {
+                    "日時": timestamp,
+                    "グループ": group_name.strip(),
+                    "場所": str(location_name).strip(),
+                    "AI検出数": len(st.session_state.auto_boxes),
+                    "手動追加数": len(st.session_state.points),
+                    "最終合計": total_pipes,
+                    "備考": user_comment.strip(),
+                }
+                append_result(record)
+                add_location(str(location_name).strip())
+
+                image_buffer = io.BytesIO()
+                Image.fromarray(display_np).save(image_buffer, format="PNG")
+                html_text = make_html_report(record, image_buffer.getvalue())
+                reports_dir = DATA_DIR / "reports"
+                reports_dir.mkdir(parents=True, exist_ok=True)
+                internal_name = export_basename(record)
+                (reports_dir / f"{internal_name}.html").write_text(
+                    html_text, encoding="utf-8"
+                )
+
+                st.session_state.saved_zip_data = create_saved_record_export(record)
+                st.session_state.saved_filename = f"{export_basename(record)}.zip"
+                st.session_state.zip_downloaded = False
+                st.session_state.saved_message = "保存しました"
                 st.rerun()
 
-            locations = load_locations()
-            group_col, location_col = st.columns([0.8, 1.2])
-            with group_col:
-                group_name = st.text_input("グループ", value="A")
-            with location_col:
-                location_name = st.selectbox(
-                    "場所",
-                    options=locations,
-                    index=None,
-                    placeholder="場所を入力／過去の場所から選択",
-                    accept_new_options=True,
-                    key="location_input_or_select",
-                )
-            user_comment = st.text_input("備考（任意）", placeholder="備考")
+        if st.session_state.saved_message:
+            st.success("保存しました")
 
-            if st.button("💾 判定結果を保存", type="primary", use_container_width=True):
-                if not group_name.strip():
-                    st.error("グループ名を入力してください。")
-                elif not location_name or not str(location_name).strip():
-                    st.error("場所を入力するか、過去の場所を選択してください。")
-                else:
-                    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    record = {
-                        "日時": timestamp,
-                        "グループ": group_name.strip(),
-                        "場所": str(location_name).strip(),
-                        "AI検出数": len(st.session_state.auto_boxes),
-                        "手動追加数": len(st.session_state.points),
-                        "最終合計": total_pipes,
-                        "備考": user_comment.strip(),
-                    }
-                    append_result(record)
-                    add_location(str(location_name).strip())
-
-                    image_buffer = io.BytesIO()
-                    Image.fromarray(display_np).save(image_buffer, format="PNG")
-                    html_text = make_html_report(record, image_buffer.getvalue())
-                    reports_dir = DATA_DIR / "reports"
-                    reports_dir.mkdir(parents=True, exist_ok=True)
-                    internal_name = internal_report_basename(record)
-                    (reports_dir / f"{internal_name}.html").write_text(
-                        html_text, encoding="utf-8"
-                    )
-
-                    st.session_state.saved_zip_data = create_saved_record_export(record)
-                    st.session_state.saved_filename = f"{export_basename(record)}.zip"
-                    st.session_state.zip_downloaded = False
-                    st.session_state.saved_message = (
-                        "判定結果を保存しました。ZIPには保存済みの全検出結果を含めます。"
-                        "ダウンロード後は検出結果データを消去し、過去の場所は残します。"
-                    )
-                    st.rerun()
-
-            if st.session_state.saved_zip_data and not st.session_state.zip_downloaded:
-                st.success(st.session_state.saved_message or "保存しました。")
-                st.download_button(
-                    "⬇️ CSV＋検出結果HTMLをダウンロード",
-                    data=st.session_state.saved_zip_data,
-                    file_name=st.session_state.saved_filename,
-                    mime="application/zip",
-                    type="primary",
-                    key="download_detection_archive",
-                    on_click="ignore",
-                    use_container_width=True,
-                )
-                if st.button("🗑️ ダウンロード後に検出結果を削除", use_container_width=True):
-                    clear_detection_data_after_download()
-                    st.rerun()
-            elif st.session_state.zip_downloaded:
-                st.success("検出結果データを削除しました。")
-
-            if st.button("⏮️ 次の画像へ", use_container_width=True):
-                reset_current_image()
-                set_flash("次の画像を選択できる状態に戻しました。")
-                st.rerun()
+        if st.button("⏮️ 次の画像へ", use_container_width=True):
+            reset_current_image()
+            set_flash("次の画像を選択してください。")
+            st.rerun()
 
         if fix_coords:
             curr_p = (fix_coords["x"], fix_coords["y"])
