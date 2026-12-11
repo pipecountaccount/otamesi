@@ -32,7 +32,7 @@ from data_manager import (
 # -------------------------------------------------
 # 1. 初期設定とモデルロード
 # -------------------------------------------------
-st.set_page_config(page_title="PINEAPPLE Pipe Counter", layout="wide")
+st.set_page_config(page_title="ＰＩＮＥＡＰＰＬＥ竹", layout="wide")
 
 
 @st.cache_resource
@@ -129,11 +129,6 @@ def show_flash():
         st.session_state.flash_message = None
 
 
-def clear_flash_on_page_change():
-    """別画面へ移動したとき、直前画面の通知を持ち越さない。"""
-    st.session_state.flash_message = None
-
-
 def clear_detection_data_after_download():
     """ZIPのダウンロード操作後、検出結果だけを消去し、場所一覧は保持する。"""
     if CSV_PATH.exists():
@@ -175,7 +170,7 @@ def make_html_report(record, image_bytes=None):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PINEAPPLE 検出結果レポート</title>
+<title>ＰＩＮＥＡＰＰＬＥ竹 検出結果レポート</title>
 <style>
 body {{ font-family: sans-serif; max-width: 1760px; margin: 22px auto; padding: 0 18px; color: #222; font-size: 14px; }}
 h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 8px; font-size: 1.45rem; }}
@@ -203,7 +198,7 @@ th {{ width: 38%; background: #f3f4f6; }}
 </style>
 </head>
 <body>
-<h1>PINEAPPLE 検出結果レポート</h1>
+<h1>ＰＩＮＥＡＰＰＬＥ竹 検出結果レポート</h1>
 <p class="total">最終合計：{escape(str(record.get("最終合計", "")))} 本</p>
 <h2>検出情報</h2>
 <table>{table_rows}</table>
@@ -236,16 +231,10 @@ def export_basename(record):
 
 
 def make_all_html_report(records):
-    """保存済み全レコードを、左の記録ナビゲーションから移動できるHTMLにする。"""
+    """保存済みの全レコードを一覧表示するHTMLレポートを作成する。"""
     sections = []
-    nav_links = []
-
+    reports_dir = DATA_DIR / "reports"
     for number, record in enumerate(records, start=1):
-        record_id = f"record-{number}"
-        date_text = escape(str(record.get("日時", "")))
-        group_text = escape(str(record.get("グループ", "")))
-        location_text = escape(str(record.get("場所", "")))
-
         rows = [
             ("日時", record.get("日時", "")),
             ("グループ", record.get("グループ", "")),
@@ -260,90 +249,56 @@ def make_all_html_report(records):
             for key, value in rows
         )
 
-        image_bytes = get_saved_image_bytes(record)
-        if image_bytes:
-            encoded_image = base64.b64encode(image_bytes).decode("ascii")
-            image_html = (
-                '<div class="record-image"><h3>検出結果の画像</h3>'
-                f'<img alt="検出結果の画像" src="data:image/png;base64,{encoded_image}"></div>'
-            )
-        else:
-            image_html = (
-                '<div class="record-image"><h3>検出結果の画像</h3>'
-                '<p>この記録には検出結果画像が保存されていません。</p></div>'
-            )
-
-        nav_links.append(
-            f'<a href="#{record_id}"><strong>記録 {number}</strong>'
-            f'<span>{date_text}</span><span>{location_text}</span></a>'
-        )
+        # 保存済みの個別HTMLから画像を引き継ぐ（旧ファイル名にも対応）
+        image_html = ""
+        legacy_dt = safe_filename_part(record.get("日時", ""), "no_date")
+        legacy_loc = safe_filename_part(record.get("場所", ""), "no_location")
+        current_base = export_basename(record)
+        previous_base = current_base.rsplit("_", 1)[0]
+        candidates = [
+            reports_dir / f"{current_base}.html",
+            reports_dir / f"{legacy_dt}_{legacy_loc}.html",
+            reports_dir / f"{previous_base}.html",
+        ]
+        for report_path in candidates:
+            if report_path.exists():
+                old_html = report_path.read_text(encoding="utf-8")
+                match = re.search(r'src="data:image/png;base64,([^"]+)"', old_html)
+                if match:
+                    image_html = (
+                        '<h3>検出結果の画像</h3>'
+                        f'<img alt="検出結果の画像" src="data:image/png;base64,{match.group(1)}">'
+                    )
+                    break
         sections.append(
-            f'<section class="record" id="{record_id}">'
-            f'<h2>記録 {number}</h2>'
-            f'<div class="record-content">'
-            f'<div class="record-table"><table>{table_rows}</table></div>'
-            f'{image_html}</div></section>'
+            f'<section class="record"><h2>記録 {number}</h2>'
+            f'<div class="record-content"><div class="record-table"><table>{table_rows}</table></div>'
+            f'<div class="record-image">{image_html}</div></div></section>'
         )
 
     body = "\n".join(sections) if sections else "<p>保存データはありません。</p>"
-    navigation = "\n".join(nav_links) if nav_links else "<p>記録はありません。</p>"
-
     return f"""<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PINEAPPLE 保存データ一覧</title>
+<title>ＰＩＮＥＡＰＰＬＥ竹 保存データ一覧</title>
 <style>
-* {{ box-sizing: border-box; }}
-html {{ scroll-behavior: smooth; scroll-padding-top: 18px; }}
-body {{ margin: 0; color: #222; font-family: sans-serif; font-size: 14px; background: #f8fafc; }}
-.page-layout {{ display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100vh; }}
-.sidebar {{ position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 20px 14px; background: #eef2f7; border-right: 1px solid #cbd5e1; }}
-.sidebar h2 {{ margin: 0 0 8px; font-size: 1.1rem; }}
-.sidebar .count {{ color: #555; margin: 0 0 14px; }}
-.sidebar a {{ display: block; margin: 8px 0; padding: 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: white; color: #1d4ed8; text-decoration: none; overflow-wrap: anywhere; }}
-.sidebar a:hover {{ background: #e0f2fe; }}
-.sidebar a span {{ display: block; margin-top: 4px; color: #475569; font-size: 12px; }}
-main {{ min-width: 0; max-width: 1500px; width: 100%; margin: 0 auto; padding: 22px; }}
-h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 9px; font-size: 1.5rem; }}
-.record {{ margin: 22px 0; padding: 16px; border: 2px solid #9ca3af; border-radius: 10px; background: white; scroll-margin-top: 16px; break-inside: avoid; }}
-.record h2 {{ margin: 0 0 14px; padding-bottom: 9px; border-bottom: 2px solid #64748b; font-size: 1.15rem; }}
-.record-content {{ display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }}
-.record-table, .record-image {{ min-width: 0; }}
-table {{ border-collapse: collapse; width: 100%; table-layout: fixed; margin: 0; font-size: 13px; overflow-wrap: anywhere; }}
-th, td {{ border: 1px solid #cbd5e1; padding: 7px 8px; text-align: left; }}
-th {{ width: 36%; background: #f3f4f6; }}
-.record-image h3 {{ margin: 0 0 8px; font-size: 1rem; }}
-.record-image img {{ display: block; width: 100%; max-height: 520px; object-fit: contain; object-position: top left; border: 1px solid #ddd; }}
-.record-image p {{ color: #666; }}
-@media (max-width: 850px) {{
-  .page-layout {{ grid-template-columns: 1fr; }}
-  .sidebar {{ position: relative; height: auto; max-height: 260px; border-right: 0; border-bottom: 1px solid #cbd5e1; }}
-  main {{ padding: 14px; }}
-  .record-content {{ grid-template-columns: 1fr; }}
-}}
-@media print {{
-  .page-layout {{ display: block; }}
-  .sidebar {{ display: none; }}
-  main {{ max-width: none; padding: 0; }}
-  .record-content {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
-  .record {{ break-inside: avoid; }}
-}}
+body {{ font-family: sans-serif; max-width: 820px; margin: 22px auto; padding: 0 14px; color: #222; font-size: 14px; }}
+h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 8px; font-size: 1.45rem; }}
+section.record {{ margin: 26px 0; padding: 16px 18px 20px; border: 2px solid #9ca3af; border-radius: 10px; page-break-inside: avoid; background: #fff; }}
+section.record h2 {{ margin: 0 0 12px; padding-bottom: 9px; border-bottom: 2px solid #64748b; font-size: 1.15rem; }}
+table {{ border-collapse: collapse; width: auto; min-width: 340px; max-width: 620px; margin: 10px 0 16px; font-size: 13px; }}
+th, td {{ border: 1px solid #cbd5e1; padding: 5px 8px; text-align: left; }}
+th {{ width: 125px; background: #f3f4f6; }}
+img {{ display: block; max-width: min(100%, 460px); max-height: 300px; object-fit: contain; margin: 12px 0; border: 1px solid #ddd; }}
 </style>
 </head>
 <body>
-<div class="page-layout">
-  <aside class="sidebar">
-    <h2>記録一覧</h2>
-    <p class="count">保存件数：{len(records)} 件</p>
-    {navigation}
-  </aside>
-  <main>
-    <h1>PINEAPPLE 検出結果一覧</h1>
-    <p>左側の記録名を押すと、該当する記録まで移動します。</p>
-    {body}
-  </main>
+<h1>ＰＩＮＥＡＰＰＬＥ竹 検出結果一覧</h1>
+<p>保存件数：{len(records)} 件</p>
+<div class="records-grid">
+{body}
 </div>
 </body>
 </html>"""
@@ -456,7 +411,7 @@ def get_login_credentials():
 
 
 if not st.session_state.authenticated:
-    st.title("PINEAPPLE 🍍")
+    st.title("ＰＩＮＥＡＰＰＬＥ竹")
     st.subheader("ログイン")
     with st.form("login_form"):
         entered_id = st.text_input("ユーザーID")
@@ -476,12 +431,7 @@ if not st.session_state.authenticated:
     st.stop()
 
 model = load_model()
-page = st.sidebar.radio(
-    "画面",
-    ["画像を判定する", "保存データを確認する", "場所の管理"],
-    key="main_page_navigation",
-    on_change=clear_flash_on_page_change,
-)
+page = st.sidebar.radio("画面", ["画像を判定する", "保存データを確認する"])
 if st.sidebar.button("ログアウト"):
     st.session_state.authenticated = False
     st.rerun()
@@ -500,8 +450,10 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-if page == "画像を判定する" and st.session_state.phase == "detect":
-    # 検出結果画面だけアップロード欄を隠す。他画面の表示には影響させない。
+if st.session_state.phase != "detect":
+    st.title("ＰＩＮＥＡＰＰＬＥ竹")
+    show_flash()
+else:
     st.markdown(
         """
         <style>
@@ -510,90 +462,48 @@ if page == "画像を判定する" and st.session_state.phase == "detect":
         """,
         unsafe_allow_html=True,
     )
-else:
-    st.title("PINEAPPLE 🍍")
-    if page == "画像を判定する":
-        show_flash()
 
 
 # -------------------------------------------------
-# 5. 場所の管理画面（検出・保存データ画面から独立）
+# 5. 保存データ確認画面
 # -------------------------------------------------
-if page == "場所の管理":
-    st.header("場所の管理")
-    show_flash()
+if page == "保存データを確認する":
+    st.header("保存データの確認")
 
-    st.subheader("場所を追加")
-    with st.form("add_location_form", clear_on_submit=True):
-        new_location = st.text_input("追加する場所の名前", placeholder="例：倉庫A")
-        add_submitted = st.form_submit_button("場所を追加", type="primary")
-    if add_submitted:
-        cleaned = new_location.strip()
-        if not cleaned:
-            st.error("場所の名前を入力してください。")
-        else:
-            existing = load_locations()
-            if cleaned in existing:
-                st.warning("その場所はすでに登録されています。")
-            else:
-                add_location(cleaned)
-                set_flash(f"場所「{cleaned}」を追加しました。")
-                st.rerun()
-
-    st.divider()
     st.subheader("場所をCSVから一括登録")
     st.caption("CSVの「場所」列、または1列目に場所を記入してください。")
     locations_csv = st.file_uploader(
-        "場所一覧のCSVファイル", type=["csv"], key="locations_csv_uploader"
+        "場所一覧のCSVファイル",
+        type=["csv"],
+        key="locations_csv_uploader",
     )
-    if locations_csv is not None and st.button("CSVの場所を登録する", key="import_locations_button"):
-        try:
-            added, total = import_locations_from_csv(locations_csv.getvalue())
-            set_flash(f"{total}件の場所を読み込みました。新規登録は{added}件です。")
-            st.rerun()
-        except Exception as exc:
-            st.error(f"CSVを読み込めませんでした: {exc}")
+    if locations_csv is not None:
+        if st.button("CSVの場所を登録する", key="import_locations_button"):
+            try:
+                added, total = import_locations_from_csv(locations_csv.getvalue())
+                set_flash(f"{total}件の場所を読み込みました。新規登録は{added}件です。")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"CSVを読み込めませんでした: {exc}")
 
     st.divider()
+    st.subheader("過去に登録した場所の管理")
     saved_locations = load_locations()
-    with st.expander("登録済みの場所", expanded=True):
-        st.caption(f"現在 {len(saved_locations)} 件の場所が登録されています。")
-        if saved_locations:
-            st.dataframe(
-                [{"登録済みの場所": location} for location in saved_locations],
-                use_container_width=True,
-                hide_index=True,
-            )
-        else:
-            st.info("登録済みの場所はありません。")
-
-    st.divider()
-    st.subheader("場所の削除")
     if saved_locations:
         selected_locations = st.multiselect(
             "削除する場所を複数選択してください",
             options=saved_locations,
             key="locations_to_delete",
         )
-        if st.button(
-            "🗑️ 選択した場所をまとめて削除",
-            disabled=not selected_locations,
-        ):
+        if st.button("🗑️ 選択した場所をまとめて削除", disabled=not selected_locations):
             removed = delete_locations(selected_locations)
             st.session_state.pop("locations_to_delete", None)
-            set_flash(f"場所を{removed}件削除しました。")
+            set_flash(f"過去の場所を{removed}件削除しました。")
             st.rerun()
     else:
-        st.caption("削除できる場所はありません。")
-    st.stop()
+        st.info("登録済みの場所はありません。")
 
-
-# -------------------------------------------------
-# 6. 保存データ確認画面
-# -------------------------------------------------
-if page == "保存データを確認する":
-    st.header("保存データの確認")
-    show_flash()
+    st.divider()
     records = load_results()
 
     if not records:
@@ -615,82 +525,50 @@ if page == "保存データを確認する":
         )
         original_index, record = indexed_records[selected]
         st.subheader("選択したデータの内容")
-        # 既存CSVの列構成に左右されず、記録番号を表示用に付与する。
-        record_table = {
-            "日時": record.get("日時", ""),
-            "グループ": record.get("グループ", ""),
-            "場所": record.get("場所", ""),
-            "AI検出数": record.get("AI検出数", ""),
-            "手動追加数": record.get("手動追加数", ""),
-            "最終合計": record.get("最終合計", ""),
-            "備考": record.get("備考", ""),
-            "記録": f"記録{original_index + 1}",
-        }
-        st.dataframe([record_table], use_container_width=True, hide_index=True)
+        st.dataframe([record], use_container_width=True)
 
         st.subheader("保存データの編集")
         saved_image_bytes = get_saved_image_bytes(record)
-        # 狭い画面では画像の下に編集フォームを配置する。
-        st.markdown(
-            """
-            <style>
-            @media (max-width: 1100px) {
-                .st-key-saved_record_editor_layout [data-testid="stHorizontalBlock"] {
-                    flex-direction: column !important;
-                    align-items: stretch !important;
-                    gap: 1rem !important;
-                }
-                .st-key-saved_record_editor_layout [data-testid="column"] {
-                    width: 100% !important;
-                    min-width: 100% !important;
-                    flex: 1 1 100% !important;
-                }
-            }
-            </style>
-            """,
-            unsafe_allow_html=True,
-        )
-        with st.container(key="saved_record_editor_layout"):
-            image_col, edit_col = st.columns([1.3, 1], gap="large")
+        image_col, edit_col = st.columns([1.3, 1], gap="large")
 
-            with image_col:
-                if saved_image_bytes:
-                    # 編集欄と並べて確認できるよう、画像の表示幅を制限する
-                    st.image(
-                        saved_image_bytes,
-                        caption="保存済みの判定結果画像",
-                        width=520,
-                    )
-                else:
-                    st.info("この記録には判定結果画像が残っていないため、画像を表示できません。")
+        with image_col:
+            if saved_image_bytes:
+                # 編集欄と並べて確認できるよう、画像の表示幅を制限する
+                st.image(
+                    saved_image_bytes,
+                    caption="保存済みの判定結果画像",
+                    width=520,
+                )
+            else:
+                st.info("この記録には判定結果画像が残っていないため、画像を表示できません。")
 
-            with edit_col:
-                with st.form(key=f"edit_saved_record_{original_index}"):
-                    edit_group = st.text_input(
-                        "グループ", value=str(record.get("グループ", "")),
-                        key=f"edit_group_{original_index}",
-                    )
-                    edit_location = st.text_input(
-                        "場所", value=str(record.get("場所", "")),
-                        key=f"edit_location_{original_index}",
-                    )
-                    edit_ai_count = st.number_input(
-                        "AI検出数", min_value=0, step=1,
-                        value=max(0, int(record.get("AI検出数") or 0)),
-                        key=f"edit_ai_{original_index}",
-                    )
-                    edit_manual_count = st.number_input(
-                        "手動追加数", min_value=0, step=1,
-                        value=max(0, int(record.get("手動追加数") or 0)),
-                        key=f"edit_manual_{original_index}",
-                    )
-                    edit_comment = st.text_area(
-                        "備考", value=str(record.get("備考", "")),
-                        key=f"edit_comment_{original_index}",
-                        height=110,
-                    )
-                    st.caption(f"最終合計：{int(edit_ai_count) + int(edit_manual_count)} 本")
-                    save_edit = st.form_submit_button("変更内容を保存", type="primary")
+        with edit_col:
+            with st.form(key=f"edit_saved_record_{original_index}"):
+                edit_group = st.text_input(
+                    "グループ", value=str(record.get("グループ", "")),
+                    key=f"edit_group_{original_index}",
+                )
+                edit_location = st.text_input(
+                    "場所", value=str(record.get("場所", "")),
+                    key=f"edit_location_{original_index}",
+                )
+                edit_ai_count = st.number_input(
+                    "AI検出数", min_value=0, step=1,
+                    value=max(0, int(record.get("AI検出数") or 0)),
+                    key=f"edit_ai_{original_index}",
+                )
+                edit_manual_count = st.number_input(
+                    "手動追加数", min_value=0, step=1,
+                    value=max(0, int(record.get("手動追加数") or 0)),
+                    key=f"edit_manual_{original_index}",
+                )
+                edit_comment = st.text_area(
+                    "備考", value=str(record.get("備考", "")),
+                    key=f"edit_comment_{original_index}",
+                    height=110,
+                )
+                st.caption(f"最終合計：{int(edit_ai_count) + int(edit_manual_count)} 本")
+                save_edit = st.form_submit_button("変更内容を保存", type="primary")
 
         if save_edit:
             if not edit_group.strip() or not edit_location.strip():
@@ -909,13 +787,9 @@ if upload_bytes:
                 f"合計：{total_pipes}本（AI自動：{len(st.session_state.auto_boxes)} / "
                 f"手動追加：{len(st.session_state.points)}）"
             )
-            # 画像をカラム幅に合わせて表示し、コンポーネントが返す
-            # 実際の表示幅・高さを使って元画像座標へ換算する。
-            # 固定幅520pxによる画面幅・ブラウザ倍率依存のずれを避ける。
+            # クリック可能な画像ウィジェットを表示画像として使用（二重表示しない）
             fix_coords = streamlit_image_coordinates(
-                Image.fromarray(display_np),
-                key="manual_fix",
-                use_column_width="always",
+                Image.fromarray(display_np), key="manual_fix", width=520
             )
 
         # 下段：保存項目を画面幅いっぱいに配置
@@ -978,50 +852,22 @@ if upload_bytes:
             st.rerun()
 
         if fix_coords:
-            # streamlit-image-coordinates は表示画像上の座標と、
-            # クリック時点の表示幅・高さを返す。元画像のサイズへX/Y別々に換算する。
-            raw_x = float(fix_coords.get("x", 0))
-            raw_y = float(fix_coords.get("y", 0))
-            rendered_width = float(fix_coords.get("width") or display_width)
-            rendered_height = float(fix_coords.get("height") or display_height)
-
-            # 同じ場所を続けてクリックした場合も、別イベントとして処理する。
-            click_signature = (
-                round(raw_x, 3),
-                round(raw_y, 3),
-                fix_coords.get("unix_time", fix_coords.get("timestamp")),
-            )
-            if click_signature != st.session_state.last_processed_click:
-                st.session_state.last_processed_click = click_signature
-
-                scale_x = display_width / max(rendered_width, 1.0)
-                scale_y = display_height / max(rendered_height, 1.0)
-                curr_p = (
-                    int(round(raw_x * scale_x)),
-                    int(round(raw_y * scale_y)),
-                )
-                curr_p = (
-                    min(max(curr_p[0], 0), display_width - 1),
-                    min(max(curr_p[1], 0), display_height - 1),
-                )
-
+            curr_p = (fix_coords["x"], fix_coords["y"])
+            if curr_p != st.session_state.last_processed_click:
+                st.session_state.last_processed_click = curr_p
                 if "追加" in mode:
                     st.session_state.points.append(curr_p)
                 else:
-                    # クリック座標と検出枠・手動ポイントはすべて元画像座標系。
-                    # 消しゴム半径も再スケーリングしない。
                     hit_detected = False
                     new_auto = []
                     for box in st.session_state.auto_boxes:
-                        bx = (box[0] + box[2]) / 2
-                        by = (box[1] + box[3]) / 2
+                        bx, by = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
                         dist = ((curr_p[0] - bx) ** 2 + (curr_p[1] - by) ** 2) ** 0.5
-                        if dist <= erase_threshold and not hit_detected:
+                        if dist < erase_threshold and not hit_detected:
                             hit_detected = True
                             continue
                         new_auto.append(box)
                     st.session_state.auto_boxes = new_auto
-
                     if not hit_detected:
                         st.session_state.points = [
                             point for point in st.session_state.points
