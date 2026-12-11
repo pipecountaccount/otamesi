@@ -32,7 +32,7 @@ from data_manager import (
 # -------------------------------------------------
 # 1. 初期設定とモデルロード
 # -------------------------------------------------
-st.set_page_config(page_title="ＰＩＮＥＡＰＰＬＥ竹 Pipe Counter", layout="wide")
+st.set_page_config(page_title="ＰＩＮＥＡＰＰＬＥ2.0", layout="wide")
 
 
 @st.cache_resource
@@ -175,7 +175,7 @@ def make_html_report(record, image_bytes=None):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ＰＩＮＥＡＰＰＬＥ竹 検出結果レポート</title>
+<title>ＰＩＮＥＡＰＰＬＥ2.0 検出結果レポート</title>
 <style>
 body {{ font-family: sans-serif; max-width: 1760px; margin: 22px auto; padding: 0 18px; color: #222; font-size: 14px; }}
 h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 8px; font-size: 1.45rem; }}
@@ -203,7 +203,7 @@ th {{ width: 38%; background: #f3f4f6; }}
 </style>
 </head>
 <body>
-<h1>ＰＩＮＥＡＰＰＬＥ竹 検出結果レポート</h1>
+<h1>ＰＩＮＥＡＰＰＬＥ2.0 検出結果レポート</h1>
 <p class="total">最終合計：{escape(str(record.get("最終合計", "")))} 本</p>
 <h2>検出情報</h2>
 <table>{table_rows}</table>
@@ -293,7 +293,7 @@ def make_all_html_report(records):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ＰＩＮＥＡＰＰＬＥ竹 保存データ一覧</title>
+<title>ＰＩＮＥＡＰＰＬＥ2.0 保存データ一覧</title>
 <style>
 * {{ box-sizing: border-box; }}
 html {{ scroll-behavior: smooth; scroll-padding-top: 18px; }}
@@ -340,7 +340,7 @@ th {{ width: 36%; background: #f3f4f6; }}
     {navigation}
   </aside>
   <main>
-    <h1>ＰＩＮＥＡＰＰＬＥ竹 検出結果一覧</h1>
+    <h1>ＰＩＮＥＡＰＰＬＥ2.0 検出結果一覧</h1>
     <p>左側の記録名を押すと、該当する記録まで移動します。</p>
     {body}
   </main>
@@ -446,17 +446,17 @@ def create_saved_record_export(record):
 # 4. ログイン
 # -------------------------------------------------
 def get_login_credentials():
-    """Streamlit secretsが設定されていれば優先し、未設定時は仮ログインを使用。"""
+    """Streamlit Secretsが設定されていれば優先し、未設定時は初期ログインを使用。"""
     try:
-        user_id = st.secrets["a"]
-        password = st.secrets["a"]
+        user_id = st.secrets["user_id"]
+        password = st.secrets["password"]
         return str(user_id), str(password), False
     except Exception:
-        return "admin", "pineapple123", True
+        return "pape", "pape123", True
 
 
 if not st.session_state.authenticated:
-    st.title("ＰＩＮＥＡＰＰＬＥ竹")
+    st.title("ＰＩＮＥＡＰＰＬＥ2.0")
     st.subheader("ログイン")
     with st.form("login_form"):
         entered_id = st.text_input("ユーザーID")
@@ -469,10 +469,6 @@ if not st.session_state.authenticated:
             st.rerun()
         else:
             st.error("ユーザーIDまたはパスワードが正しくありません。")
-    _, _, demo_mode = get_login_credentials()
-    if demo_mode:
-        st.caption("初期ログイン：ユーザーID admin / パスワード pineapple123")
-        st.warning("仮ログイン設定です。公開運用前にSecretsで必ず変更してください。")
     st.stop()
 
 model = load_model()
@@ -511,7 +507,7 @@ if page == "画像を判定する" and st.session_state.phase == "detect":
         unsafe_allow_html=True,
     )
 else:
-    st.title("ＰＩＮＥＡＰＰＬＥ竹")
+    st.title("ＰＩＮＥＡＰＰＬＥ2.0")
     if page == "画像を判定する":
         show_flash()
 
