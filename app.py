@@ -112,6 +112,11 @@ def reset_current_image(clear_upload=True):
     st.session_state.zip_downloaded = False
 
 
+def set_saved_image_view(view_key, mode):
+    """保存データ編集画面の画像表示状態を、再描画前に更新する。"""
+    st.session_state[view_key] = mode
+
+
 def set_flash(message, kind="success"):
     st.session_state.flash_message = message
     st.session_state.flash_kind = kind
@@ -557,7 +562,18 @@ st.markdown(
     unsafe_allow_html=True,
 )
 if page == "画像を判定する" and st.session_state.phase == "detect":
-    # 検出結果画面だけアップロード欄を隠す。他画面の表示には影響させない。
+    # 検出結果画面ではタイトルとアップロード欄を隠し、下部余白も詰める。
+    st.markdown(
+        """
+        <style>
+        div[data-testid="stFileUploader"] {display: none;}
+        .block-container {padding-bottom: 0.5rem !important;}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+elif page == "画像を判定する" and st.session_state.phase == "edit":
+    # 除外エリア編集画面ではタイトルとアップロード欄を隠す。
     st.markdown(
         """
         <style>
@@ -566,6 +582,8 @@ if page == "画像を判定する" and st.session_state.phase == "detect":
         """,
         unsafe_allow_html=True,
     )
+    # 除外エリア編集画面では、画面切替や「1つ戻す」に伴う緑・黄色の通知を表示しない。
+    st.session_state.flash_message = None
 else:
     st.title("ＰＩＮＥＡＰＰＬＥ2.0")
     if page == "画像を判定する":
@@ -714,16 +732,26 @@ if page == "保存データを確認する":
                     if saved_original_bytes:
                         prev_col, label_col, next_col = st.columns([1, 4, 1])
                         with prev_col:
-                            if st.button("←", key=f"saved_image_prev_{original_index}", use_container_width=True):
-                                st.session_state[view_key] = "before"
+                            st.button(
+                                "←",
+                                key=f"saved_image_prev_{original_index}",
+                                use_container_width=True,
+                                on_click=set_saved_image_view,
+                                args=(view_key, "before"),
+                            )
                         with label_col:
                             st.markdown(
                                 f"<div style='text-align:center;padding-top:7px;font-weight:600'>{'アップロード画像' if st.session_state[view_key] == 'before' else '判定結果画像'}</div>",
                                 unsafe_allow_html=True,
                             )
                         with next_col:
-                            if st.button("→", key=f"saved_image_next_{original_index}", use_container_width=True):
-                                st.session_state[view_key] = "after"
+                            st.button(
+                                "→",
+                                key=f"saved_image_next_{original_index}",
+                                use_container_width=True,
+                                on_click=set_saved_image_view,
+                                args=(view_key, "after"),
+                            )
                         selected_image = saved_original_bytes if st.session_state[view_key] == "before" else saved_image_bytes
                     else:
                         st.caption("判定結果画像（この記録にはアップロード画像が保存されていません）")
@@ -813,16 +841,36 @@ if page == "保存データを確認する":
             for px, py in manual_points:
                 cv2.circle(draw_np, (int(px),int(py)), pointer_size_saved, (255,0,0), -1)
                 cv2.circle(draw_np, (int(px),int(py)), pointer_size_saved+1, (255,255,255), 1)
-            saved_coords = streamlit_image_coordinates(Image.fromarray(draw_np), key=f"saved_point_canvas_{original_index}", use_column_width="always")
+            # クリック用画像を既知のサイズに縮小して表示する。
+            # コンポーネントが返す width/height の値に依存せず、表示画像の寸法から元画像座標へ換算する。
+            saved_canvas_width = min(edit_w, 560)
+            saved_canvas_height = max(1, int(round(edit_h * saved_canvas_width / edit_w)))
+            saved_canvas_image = Image.fromarray(draw_np).resize(
+                (saved_canvas_width, saved_canvas_height), Image.Resampling.LANCZOS
+            )
+            saved_coords = streamlit_image_coordinates(
+                saved_canvas_image,
+                key=f"saved_point_canvas_{original_index}",
+                width=saved_canvas_width,
+                use_column_width="never",
+            )
             if saved_coords:
-                rw = float(saved_coords.get("width") or edit_w)
-                rh = float(saved_coords.get("height") or edit_h)
-                click_sig = (round(float(saved_coords.get("x",0)),2), round(float(saved_coords.get("y",0)),2), saved_coords.get("unix_time", saved_coords.get("timestamp")))
+                raw_saved_x = float(saved_coords.get("x", 0))
+                raw_saved_y = float(saved_coords.get("y", 0))
+                click_sig = (
+                    round(raw_saved_x, 2), round(raw_saved_y, 2),
+                    saved_coords.get("unix_time", saved_coords.get("timestamp")),
+                )
                 sig_key = f"saved_last_click_{original_index}"
                 if click_sig != st.session_state.get(sig_key):
                     st.session_state[sig_key] = click_sig
-                    cx = int(round(float(saved_coords.get("x",0))*edit_w/max(rw,1)))
-                    cy = int(round(float(saved_coords.get("y",0))*edit_h/max(rh,1)))
+                    # 実際にブラウザへ描画された画像寸法で元画像座標へ換算する。
+                    actual_saved_width = float(saved_coords.get("width") or saved_canvas_width)
+                    actual_saved_height = float(saved_coords.get("height") or saved_canvas_height)
+                    cx = int(round(raw_saved_x * edit_w / actual_saved_width))
+                    cy = int(round(raw_saved_y * edit_h / actual_saved_height))
+                    cx = min(max(cx, 0), edit_w - 1)
+                    cy = min(max(cy, 0), edit_h - 1)
                     threshold = max(12, pointer_size_saved*2)
                     if "追加" in saved_mode:
                         manual_points.append([cx,cy])
@@ -973,13 +1021,39 @@ if upload_bytes:
             tx, ty = st.session_state.temp_point
             draw.ellipse([tx - 8, ty - 8, tx + 8, ty + 8], fill="red")
 
+        # クリック用画像を最大600pxに縮小し、既知の表示サイズを使って元画像座標へ戻す。
+        edit_canvas_width = min(display_width, 600)
+        edit_canvas_height = max(1, int(round(display_height * edit_canvas_width / display_width)))
+        edit_canvas_img = edit_img.resize(
+            (edit_canvas_width, edit_canvas_height), Image.Resampling.LANCZOS
+        )
         coords = streamlit_image_coordinates(
-            edit_img, key="mask_editor", width=display_width
+            edit_canvas_img,
+            key="mask_editor",
+            width=edit_canvas_width,
+            use_column_width="never",
         )
         if coords:
-            curr_c = (coords["x"], coords["y"])
-            if curr_c != st.session_state.last_processed_click:
-                st.session_state.last_processed_click = curr_c
+            raw_x = float(coords.get("x", 0))
+            raw_y = float(coords.get("y", 0))
+            # offsetX/offsetY はブラウザ上で実際に表示された画像のCSSピクセル座標。
+            # width/height はコンポーネントが返した実表示寸法なので、それを使って元画像へ換算する。
+            actual_canvas_width = float(coords.get("width") or edit_canvas_width)
+            actual_canvas_height = float(coords.get("height") or edit_canvas_height)
+            curr_c = (
+                int(round(raw_x * display_width / actual_canvas_width)),
+                int(round(raw_y * display_height / actual_canvas_height)),
+            )
+            curr_c = (
+                min(max(curr_c[0], 0), display_width - 1),
+                min(max(curr_c[1], 0), display_height - 1),
+            )
+            click_sig = (
+                curr_c[0], curr_c[1],
+                coords.get("unix_time", coords.get("timestamp")),
+            )
+            if click_sig != st.session_state.last_processed_click:
+                st.session_state.last_processed_click = click_sig
                 if st.session_state.temp_point is None:
                     st.session_state.temp_point = curr_c
                 else:
@@ -1048,6 +1122,11 @@ if upload_bytes:
             if st.button("🔄 手動追加分を全リセット", use_container_width=True):
                 st.session_state.points = []
                 st.rerun()
+            total_pipes = len(st.session_state.auto_boxes) + len(st.session_state.points)
+            st.success(
+                f"合計：{total_pipes}本（AI自動：{len(st.session_state.auto_boxes)} / "
+                f"手動追加：{len(st.session_state.points)}）"
+            )
 
         erase_threshold = max(12, pointer_size * 2)
 
@@ -1068,17 +1147,18 @@ if upload_bytes:
         total_pipes = len(st.session_state.auto_boxes) + len(st.session_state.points)
 
         with image_col:
-            st.success(
-                f"合計：{total_pipes}本（AI自動：{len(st.session_state.auto_boxes)} / "
-                f"手動追加：{len(st.session_state.points)}）"
+            # クリック用画像の表示寸法を固定する。
+            # 画面幅やブラウザ倍率で変化する返却 width/height には依存しない。
+            fix_canvas_width = min(display_width, 560)
+            fix_canvas_height = max(1, int(round(display_height * fix_canvas_width / display_width)))
+            fix_canvas_image = Image.fromarray(display_np).resize(
+                (fix_canvas_width, fix_canvas_height), Image.Resampling.LANCZOS
             )
-            # 画像をカラム幅に合わせて表示し、コンポーネントが返す
-            # 実際の表示幅・高さを使って元画像座標へ換算する。
-            # 固定幅520pxによる画面幅・ブラウザ倍率依存のずれを避ける。
             fix_coords = streamlit_image_coordinates(
-                Image.fromarray(display_np),
+                fix_canvas_image,
                 key="manual_fix",
-                use_column_width="always",
+                width=fix_canvas_width,
+                use_column_width="never",
             )
 
         # 下段：保存項目を画面幅いっぱいに配置
@@ -1153,12 +1233,9 @@ if upload_bytes:
             st.rerun()
 
         if fix_coords:
-            # streamlit-image-coordinates は表示画像上の座標と、
-            # クリック時点の表示幅・高さを返す。元画像のサイズへX/Y別々に換算する。
+            # 固定したクリック用画像の座標を、元画像の座標へ換算する。
             raw_x = float(fix_coords.get("x", 0))
             raw_y = float(fix_coords.get("y", 0))
-            rendered_width = float(fix_coords.get("width") or display_width)
-            rendered_height = float(fix_coords.get("height") or display_height)
 
             # 同じ場所を続けてクリックした場合も、別イベントとして処理する。
             click_signature = (
@@ -1169,11 +1246,12 @@ if upload_bytes:
             if click_signature != st.session_state.last_processed_click:
                 st.session_state.last_processed_click = click_signature
 
-                scale_x = display_width / max(rendered_width, 1.0)
-                scale_y = display_height / max(rendered_height, 1.0)
+                # コンポーネントが返す実際の表示幅・高さを使い、クリック位置を元画像座標へ変換する。
+                actual_fix_width = float(fix_coords.get("width") or fix_canvas_width)
+                actual_fix_height = float(fix_coords.get("height") or fix_canvas_height)
                 curr_p = (
-                    int(round(raw_x * scale_x)),
-                    int(round(raw_y * scale_y)),
+                    int(round(raw_x * display_width / actual_fix_width)),
+                    int(round(raw_y * display_height / actual_fix_height)),
                 )
                 curr_p = (
                     min(max(curr_p[0], 0), display_width - 1),
