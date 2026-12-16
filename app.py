@@ -572,21 +572,55 @@ if page == "画像を判定する" and st.session_state.phase == "detect":
             padding-bottom: 0.5rem !important;
         }
 
-        /* 判定結果画面ではページ全体のスクロールを無効化 */
-        html, body, .stApp,
+        /* iPad / iOS Safari 対策：表示領域を固定し、ページ自体を動かさない */
+        html, body, #root, .stApp,
         [data-testid="stAppViewContainer"],
+        [data-testid="stAppViewBlockContainer"],
         [data-testid="stMain"],
-        [data-testid="stMainBlockContainer"],
-        [data-testid="stAppViewBlockContainer"] {
+        [data-testid="stMainBlockContainer"] {
             height: 100vh !important;
+            min-height: 0 !important;
             max-height: 100vh !important;
             overflow: hidden !important;
+            overscroll-behavior: none !important;
+            overscroll-behavior-y: none !important;
+            -webkit-overflow-scrolling: auto !important;
+            touch-action: none !important;
         }
 
-        /* メイン領域内にも縦スクロールバーを出さない */
+        /* iPadOSのアドレスバー伸縮を考慮した動的ビューポート */
+        @supports (height: 100dvh) {
+            html, body, #root, .stApp,
+            [data-testid="stAppViewContainer"],
+            [data-testid="stAppViewBlockContainer"],
+            [data-testid="stMain"],
+            [data-testid="stMainBlockContainer"] {
+                height: 100dvh !important;
+                max-height: 100dvh !important;
+            }
+        }
+
+        /* Streamlitの内部スクロール領域も個別に固定 */
         [data-testid="stMain"] {
-            overflow-y: hidden !important;
+            position: fixed !important;
+            inset: 0 !important;
+            width: 100% !important;
+            overflow: hidden !important;
+        }
+        [data-testid="stMainBlockContainer"],
+        [data-testid="stAppViewBlockContainer"] {
+            overflow: hidden !important;
             overscroll-behavior: none !important;
+            touch-action: none !important;
+        }
+
+        /* iOS Safariのページ端の引っ張り・バウンスを抑制 */
+        body {
+            position: fixed !important;
+            inset: 0 !important;
+            width: 100% !important;
+            overscroll-behavior: none !important;
+            touch-action: none !important;
         }
         </style>
         """,
