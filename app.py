@@ -562,44 +562,15 @@ st.markdown(
     unsafe_allow_html=True,
 )
 if page == "画像を判定する" and st.session_state.phase == "detect":
-    # 検出結果画面だけのスクロール制御。HTML/CSSとして埋め込み、画面上にコード文字列を表示しない。
-    st.html(
+    # 検出結果画面ではタイトルとアップロード欄を隠し、下部余白も詰める。
+    st.markdown(
         """
         <style>
-        html:has(.pineapple-detect-screen),
-        body:has(.pineapple-detect-screen),
-        body:has(.pineapple-detect-screen) [data-testid="stAppViewContainer"],
-        body:has(.pineapple-detect-screen) [data-testid="stMain"],
-        body:has(.pineapple-detect-screen) [data-testid="stMainBlockContainer"] {
-            height: 100vh !important;
-            max-height: 100vh !important;
-            overflow: hidden !important;
-            overscroll-behavior: none !important;
-        }
-        @supports (height: 100dvh) {
-            html:has(.pineapple-detect-screen),
-            body:has(.pineapple-detect-screen),
-            body:has(.pineapple-detect-screen) [data-testid="stAppViewContainer"],
-            body:has(.pineapple-detect-screen) [data-testid="stMain"],
-            body:has(.pineapple-detect-screen) [data-testid="stMainBlockContainer"] {
-                height: 100dvh !important;
-                max-height: 100dvh !important;
-            }
-        }
-        body:has(.pineapple-detect-screen) [data-testid="stMain"] {
-            overflow: hidden !important;
-            overscroll-behavior: none !important;
-        }
-        body:has(.pineapple-detect-screen) .block-container {
-            padding-top: 1rem !important;
-            padding-bottom: 0.5rem !important;
-        }
-        body:has(.pineapple-detect-screen) div[data-testid="stFileUploader"] {
-            display: none !important;
-        }
+        div[data-testid="stFileUploader"] {display: none;}
+        .block-container {padding-bottom: 0.5rem !important;}
         </style>
-        <div class="pineapple-detect-screen" style="display:none"></div>
-        """
+        """,
+        unsafe_allow_html=True,
     )
 elif page == "画像を判定する" and st.session_state.phase == "edit":
     # 除外エリア編集画面ではタイトルとアップロード欄を隠す。
