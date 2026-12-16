@@ -567,7 +567,27 @@ if page == "画像を判定する" and st.session_state.phase == "detect":
         """
         <style>
         div[data-testid="stFileUploader"] {display: none;}
-        .block-container {padding-bottom: 0.5rem !important;}
+        .block-container {
+            padding-top: 1.0rem !important;
+            padding-bottom: 0.5rem !important;
+        }
+
+        /* 判定結果画面ではページ全体のスクロールを無効化 */
+        html, body, .stApp,
+        [data-testid="stAppViewContainer"],
+        [data-testid="stMain"],
+        [data-testid="stMainBlockContainer"],
+        [data-testid="stAppViewBlockContainer"] {
+            height: 100vh !important;
+            max-height: 100vh !important;
+            overflow: hidden !important;
+        }
+
+        /* メイン領域内にも縦スクロールバーを出さない */
+        [data-testid="stMain"] {
+            overflow-y: hidden !important;
+            overscroll-behavior: none !important;
+        }
         </style>
         """,
         unsafe_allow_html=True,
