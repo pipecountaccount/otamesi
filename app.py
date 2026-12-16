@@ -562,22 +562,19 @@ st.markdown(
     unsafe_allow_html=True,
 )
 if page == "画像を判定する" and st.session_state.phase == "detect":
-    # 検出結果画面ではタイトルとアップロード欄を隠し、下部余白も詰める。
+    # 検出結果画面だけに適用するスクロール制御。
+    # 固有マーカーを条件にCSSを限定し、他画面には影響させない。
     st.markdown(
         """
+        <div class="pineapple-detect-screen"></div>
         <style>
-        div[data-testid="stFileUploader"] {display: none;}
-        .block-container {
-            padding-top: 1.0rem !important;
-            padding-bottom: 0.5rem !important;
-        }
-
-        /* iPad / iOS Safari 対策：表示領域を固定し、ページ自体を動かさない */
-        html, body, #root, .stApp,
-        [data-testid="stAppViewContainer"],
-        [data-testid="stAppViewBlockContainer"],
-        [data-testid="stMain"],
-        [data-testid="stMainBlockContainer"] {
+        body:has(.pineapple-detect-screen),
+        body:has(.pineapple-detect-screen) #root,
+        body:has(.pineapple-detect-screen) .stApp,
+        body:has(.pineapple-detect-screen) [data-testid="stAppViewContainer"],
+        body:has(.pineapple-detect-screen) [data-testid="stAppViewBlockContainer"],
+        body:has(.pineapple-detect-screen) [data-testid="stMain"],
+        body:has(.pineapple-detect-screen) [data-testid="stMainBlockContainer"] {
             height: 100vh !important;
             min-height: 0 !important;
             max-height: 100vh !important;
@@ -585,42 +582,48 @@ if page == "画像を判定する" and st.session_state.phase == "detect":
             overscroll-behavior: none !important;
             overscroll-behavior-y: none !important;
             -webkit-overflow-scrolling: auto !important;
-            touch-action: none !important;
         }
 
-        /* iPadOSのアドレスバー伸縮を考慮した動的ビューポート */
         @supports (height: 100dvh) {
-            html, body, #root, .stApp,
-            [data-testid="stAppViewContainer"],
-            [data-testid="stAppViewBlockContainer"],
-            [data-testid="stMain"],
-            [data-testid="stMainBlockContainer"] {
+            body:has(.pineapple-detect-screen),
+            body:has(.pineapple-detect-screen) #root,
+            body:has(.pineapple-detect-screen) .stApp,
+            body:has(.pineapple-detect-screen) [data-testid="stAppViewContainer"],
+            body:has(.pineapple-detect-screen) [data-testid="stAppViewBlockContainer"],
+            body:has(.pineapple-detect-screen) [data-testid="stMain"],
+            body:has(.pineapple-detect-screen) [data-testid="stMainBlockContainer"] {
                 height: 100dvh !important;
                 max-height: 100dvh !important;
             }
         }
 
-        /* Streamlitの内部スクロール領域も個別に固定 */
-        [data-testid="stMain"] {
+        body:has(.pineapple-detect-screen) [data-testid="stMain"] {
             position: fixed !important;
             inset: 0 !important;
             width: 100% !important;
             overflow: hidden !important;
-        }
-        [data-testid="stMainBlockContainer"],
-        [data-testid="stAppViewBlockContainer"] {
-            overflow: hidden !important;
-            overscroll-behavior: none !important;
-            touch-action: none !important;
         }
 
-        /* iOS Safariのページ端の引っ張り・バウンスを抑制 */
-        body {
+        body:has(.pineapple-detect-screen) [data-testid="stMainBlockContainer"],
+        body:has(.pineapple-detect-screen) [data-testid="stAppViewBlockContainer"] {
+            overflow: hidden !important;
+            overscroll-behavior: none !important;
+        }
+
+        body:has(.pineapple-detect-screen) {
             position: fixed !important;
             inset: 0 !important;
             width: 100% !important;
             overscroll-behavior: none !important;
-            touch-action: none !important;
+        }
+
+        body:has(.pineapple-detect-screen) .block-container {
+            padding-top: 1.0rem !important;
+            padding-bottom: 0.5rem !important;
+        }
+
+        body:has(.pineapple-detect-screen) div[data-testid="stFileUploader"] {
+            display: none !important;
         }
         </style>
         """,
