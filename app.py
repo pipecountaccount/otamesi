@@ -562,72 +562,44 @@ st.markdown(
     unsafe_allow_html=True,
 )
 if page == "画像を判定する" and st.session_state.phase == "detect":
-    # 検出結果画面だけに適用するスクロール制御。
-    # 固有マーカーを条件にCSSを限定し、他画面には影響させない。
-    st.markdown(
+    # 検出結果画面だけのスクロール制御。HTML/CSSとして埋め込み、画面上にコード文字列を表示しない。
+    st.html(
         """
-        <div class="pineapple-detect-screen"></div>
         <style>
+        html:has(.pineapple-detect-screen),
         body:has(.pineapple-detect-screen),
-        body:has(.pineapple-detect-screen) #root,
-        body:has(.pineapple-detect-screen) .stApp,
         body:has(.pineapple-detect-screen) [data-testid="stAppViewContainer"],
-        body:has(.pineapple-detect-screen) [data-testid="stAppViewBlockContainer"],
         body:has(.pineapple-detect-screen) [data-testid="stMain"],
         body:has(.pineapple-detect-screen) [data-testid="stMainBlockContainer"] {
             height: 100vh !important;
-            min-height: 0 !important;
             max-height: 100vh !important;
             overflow: hidden !important;
             overscroll-behavior: none !important;
-            overscroll-behavior-y: none !important;
-            -webkit-overflow-scrolling: auto !important;
         }
-
         @supports (height: 100dvh) {
+            html:has(.pineapple-detect-screen),
             body:has(.pineapple-detect-screen),
-            body:has(.pineapple-detect-screen) #root,
-            body:has(.pineapple-detect-screen) .stApp,
             body:has(.pineapple-detect-screen) [data-testid="stAppViewContainer"],
-            body:has(.pineapple-detect-screen) [data-testid="stAppViewBlockContainer"],
             body:has(.pineapple-detect-screen) [data-testid="stMain"],
             body:has(.pineapple-detect-screen) [data-testid="stMainBlockContainer"] {
                 height: 100dvh !important;
                 max-height: 100dvh !important;
             }
         }
-
         body:has(.pineapple-detect-screen) [data-testid="stMain"] {
-            position: fixed !important;
-            inset: 0 !important;
-            width: 100% !important;
-            overflow: hidden !important;
-        }
-
-        body:has(.pineapple-detect-screen) [data-testid="stMainBlockContainer"],
-        body:has(.pineapple-detect-screen) [data-testid="stAppViewBlockContainer"] {
             overflow: hidden !important;
             overscroll-behavior: none !important;
         }
-
-        body:has(.pineapple-detect-screen) {
-            position: fixed !important;
-            inset: 0 !important;
-            width: 100% !important;
-            overscroll-behavior: none !important;
-        }
-
         body:has(.pineapple-detect-screen) .block-container {
-            padding-top: 1.0rem !important;
+            padding-top: 1rem !important;
             padding-bottom: 0.5rem !important;
         }
-
         body:has(.pineapple-detect-screen) div[data-testid="stFileUploader"] {
             display: none !important;
         }
         </style>
-        """,
-        unsafe_allow_html=True,
+        <div class="pineapple-detect-screen" style="display:none"></div>
+        """
     )
 elif page == "画像を判定する" and st.session_state.phase == "edit":
     # 除外エリア編集画面ではタイトルとアップロード欄を隠す。
