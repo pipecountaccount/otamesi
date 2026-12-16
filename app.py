@@ -1147,10 +1147,13 @@ if upload_bytes:
         total_pipes = len(st.session_state.auto_boxes) + len(st.session_state.points)
 
         with image_col:
-            # クリック用画像の表示寸法を固定する。
-            # 画面幅やブラウザ倍率で変化する返却 width/height には依存しない。
-            fix_canvas_width = min(display_width, 560)
-            fix_canvas_height = max(1, int(round(display_height * fix_canvas_width / display_width)))
+            # iPadなど画面幅が狭い端末でも画像全体が表示されるよう、
+            # コンポーネントを配置先カラムの幅に合わせて自動縮小する。
+            # 元画像との座標換算には、クリック時に返される実表示幅・高さを使用する。
+            fix_canvas_width = min(display_width, 1200)
+            fix_canvas_height = max(
+                1, int(round(display_height * fix_canvas_width / display_width))
+            )
             fix_canvas_image = Image.fromarray(display_np).resize(
                 (fix_canvas_width, fix_canvas_height), Image.Resampling.LANCZOS
             )
@@ -1158,15 +1161,14 @@ if upload_bytes:
                 fix_canvas_image,
                 key="manual_fix",
                 width=fix_canvas_width,
-                use_column_width="never",
+                use_column_width="always",
             )
 
-        # 下段：保存項目を画面幅いっぱいに配置
-        locations = load_locations()
-        group_col, location_col = st.columns([0.8, 1.2])
-        with group_col:
+        # グループ・場所・備考は合計表示の直下（操作パネル内）に配置する。
+        # iPadでは操作パネルの幅に合わせて入力欄も収まる。
+        with control_col:
+            locations = load_locations()
             group_name = st.text_input("グループ", value="A")
-        with location_col:
             location_name = st.selectbox(
                 "場所",
                 options=locations,
@@ -1175,7 +1177,7 @@ if upload_bytes:
                 accept_new_options=True,
                 key="location_input_or_select",
             )
-        user_comment = st.text_input("備考（任意）", placeholder="備考")
+            user_comment = st.text_input("備考（任意）", placeholder="備考")
 
         if st.button("💾 判定結果を保存", type="primary", use_container_width=True):
             if not group_name.strip():
