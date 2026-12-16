@@ -2,6 +2,7 @@ import base64
 import csv
 import hashlib
 import io
+import json
 import re
 import zipfile
 from datetime import datetime
@@ -146,15 +147,33 @@ def clear_detection_data_after_download():
     set_flash("ZIPのダウンロード操作を受け付けました。検出結果データを消去しました（過去の場所は保持しています）。")
 
 
-def make_html_report(record, image_bytes=None):
-    """画像をHTML内に埋め込んだ、単体で閲覧できるレポートを作成する"""
+def make_html_report(record, image_bytes=None, original_image_bytes=None, detection_state=None):
+    """判定前後の画像と編集用ポイント情報を埋め込んだHTMLレポートを作成する。"""
     image_section = ""
     if image_bytes:
-        encoded_image = base64.b64encode(image_bytes).decode("ascii")
-        image_section = (
-            '<h2>検出結果の画像</h2>'
-            f'<img src="data:image/png;base64,{encoded_image}" alt="検出結果の画像">'
+        encoded_after = base64.b64encode(image_bytes).decode("ascii")
+        encoded_before = (
+            base64.b64encode(original_image_bytes).decode("ascii")
+            if original_image_bytes else ""
         )
+        before_attr = f' data-before="data:image/png;base64,{encoded_before}"' if encoded_before else ""
+        image_section = (
+            '<h2>画像</h2><div class="image-switch">'
+            '<button type="button" onclick="changeImage(-1)">←</button>'
+            '<span id="image-label">判定結果画像</span>'
+            '<button type="button" onclick="changeImage(1)">→</button></div>'
+            f'<img id="result-image"{before_attr} '
+            f'data-after="data:image/png;base64,{encoded_after}" '
+            f'src="data:image/png;base64,{encoded_after}" alt="判定画像">'
+        )
+        if detection_state is not None:
+            state_encoded = base64.b64encode(
+                json.dumps(detection_state, ensure_ascii=False).encode("utf-8")
+            ).decode("ascii")
+            image_section += f'<!--PINEAPPLE_STATE:{state_encoded}-->'
+        if encoded_before:
+            image_section += f'<!--PINEAPPLE_ORIGINAL:{encoded_before}-->'
+        image_section += '</div>'
     else:
         image_section = "<p>この記録には検出結果画像が保存されていません。</p>"
     rows = [
@@ -171,45 +190,29 @@ def make_html_report(record, image_bytes=None):
         for key, value in rows
     )
     return f"""<!DOCTYPE html>
-<html lang="ja">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="ja"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ＰＩＮＥＡＰＰＬＥ2.0 検出結果レポート</title>
 <style>
-body {{ font-family: sans-serif; max-width: 1760px; margin: 22px auto; padding: 0 18px; color: #222; font-size: 14px; }}
-h1 {{ border-bottom: 3px solid #65a30d; padding-bottom: 8px; font-size: 1.45rem; }}
-.records-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 20px; align-items: start; }}
-section.record {{ min-width: 0; margin: 0; padding: 14px; border: 2px solid #9ca3af; border-radius: 10px; page-break-inside: avoid; background: #fff; }}
-section.record h2 {{ margin: 0 0 12px; padding-bottom: 9px; border-bottom: 2px solid #64748b; font-size: 1.15rem; }}
-.record-content {{ display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 12px; align-items: start; }}
-.record-table, .record-image {{ min-width: 0; }}
-table {{ border-collapse: collapse; width: 100%; table-layout: fixed; margin: 0; font-size: 12px; overflow-wrap: anywhere; }}
-th, td {{ border: 1px solid #cbd5e1; padding: 5px 6px; text-align: left; }}
-th {{ width: 38%; background: #f3f4f6; }}
-.record-image h3 {{ margin: 0 0 8px; font-size: 0.95rem; }}
-.record-image img {{ display: block; width: 100%; max-width: 100%; max-height: 310px; object-fit: contain; margin: 0; border: 1px solid #ddd; }}
-.record-image p {{ margin: 0; font-size: 12px; color: #666; }}
-@media (max-width: 700px) {{
-  .records-grid {{ grid-template-columns: 1fr; }}
-  .record-content {{ grid-template-columns: 1fr; }}
-}}
-@media print {{
-  body {{ max-width: none; }}
-  .records-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }}
-  section.record {{ break-inside: avoid; }}
-}}
-.total {{ font-size: 1.5rem; font-weight: bold; }}
-</style>
-</head>
-<body>
+body {{ font-family: sans-serif; max-width: 1200px; margin: 22px auto; padding: 0 18px; color: #222; }}
+table {{ border-collapse: collapse; width: 100%; max-width: 700px; }} th,td {{ border: 1px solid #cbd5e1; padding: 8px; text-align: left; }} th {{ background: #f3f4f6; width: 30%; }}
+.image-switch {{ display:flex; align-items:center; gap:18px; margin:10px 0; }} .image-switch button {{ padding:8px 18px; cursor:pointer; }}
+#result-image {{ display:block; max-width:100%; max-height:650px; object-fit:contain; border:1px solid #ddd; }}
+</style></head><body>
 <h1>ＰＩＮＥＡＰＰＬＥ2.0 検出結果レポート</h1>
-<p class="total">最終合計：{escape(str(record.get("最終合計", "")))} 本</p>
-<h2>検出情報</h2>
-<table>{table_rows}</table>
-{image_section}
-</body>
-</html>"""
+<p style="font-size:1.3rem;font-weight:bold">最終合計：{escape(str(record.get("最終合計", "")))} 本</p>
+<h2>検出情報</h2><table>{table_rows}</table>{image_section}
+<script>
+let imageMode = 1;
+function changeImage(direction) {{
+ const img = document.getElementById('result-image');
+ if (!img) return;
+ const before = img.dataset.before;
+ if (!before) return;
+ imageMode = imageMode === 1 ? 0 : 1;
+ img.src = imageMode ? img.dataset.after : before;
+ document.getElementById('image-label').textContent = imageMode ? '判定結果画像' : 'アップロード画像';
+}}
+</script></body></html>"""
 
 
 def export_basename(record):
@@ -261,11 +264,18 @@ def make_all_html_report(records):
         )
 
         image_bytes = get_saved_image_bytes(record)
+        original_bytes = get_saved_original_image_bytes(record)
         if image_bytes:
-            encoded_image = base64.b64encode(image_bytes).decode("ascii")
+            encoded_after = base64.b64encode(image_bytes).decode("ascii")
+            encoded_before = base64.b64encode(original_bytes).decode("ascii") if original_bytes else ""
+            before_attr = f' data-before="data:image/png;base64,{encoded_before}"' if encoded_before else ""
             image_html = (
-                '<div class="record-image"><h3>検出結果の画像</h3>'
-                f'<img alt="検出結果の画像" src="data:image/png;base64,{encoded_image}"></div>'
+                '<div class="record-image"><h3>画像</h3>'
+                '<div class="report-image-switch">'
+                f'<button type="button" onclick="switchReportImage(\'{record_id}\',-1)">←</button>'
+                f'<span id="{record_id}-label">判定結果画像</span>'
+                f'<button type="button" onclick="switchReportImage(\'{record_id}\',1)">→</button></div>'
+                f'<img id="{record_id}-image" alt="判定画像"{before_attr} data-after="data:image/png;base64,{encoded_after}" src="data:image/png;base64,{encoded_after}"></div>'
             )
         else:
             image_html = (
@@ -317,6 +327,8 @@ th {{ width: 36%; background: #f3f4f6; }}
 .record-image h3 {{ margin: 0 0 8px; font-size: 1rem; }}
 .record-image img {{ display: block; width: 100%; max-height: 520px; object-fit: contain; object-position: top left; border: 1px solid #ddd; }}
 .record-image p {{ color: #666; }}
+.report-image-switch {{ display:flex; align-items:center; gap:12px; margin:8px 0; }}
+.report-image-switch button {{ padding:5px 12px; cursor:pointer; }}
 @media (max-width: 850px) {{
   .page-layout {{ grid-template-columns: 1fr; }}
   .sidebar {{ position: relative; height: auto; max-height: 260px; border-right: 0; border-bottom: 1px solid #cbd5e1; }}
@@ -345,6 +357,17 @@ th {{ width: 36%; background: #f3f4f6; }}
     {body}
   </main>
 </div>
+<script>
+const reportImageModes = {{}};
+function switchReportImage(id, direction) {{
+ const img = document.getElementById(id + '-image');
+ if (!img || !img.dataset.before) return;
+ reportImageModes[id] = reportImageModes[id] === 1 ? 0 : 1;
+ const after = reportImageModes[id] === 1;
+ img.src = after ? img.dataset.after : img.dataset.before;
+ document.getElementById(id + '-label').textContent = after ? '判定結果画像' : 'アップロード画像';
+}}
+</script>
 </body>
 </html>"""
 
@@ -400,7 +423,44 @@ def get_saved_image_bytes(record):
     return None
 
 
-def update_saved_record(record_index, updated_record, image_bytes=None):
+def _read_saved_report(record):
+    """保存済みHTMLレポート本文を取得する。"""
+    reports_dir = DATA_DIR / "reports"
+    candidates = [reports_dir / f"{export_basename(record)}.html"]
+    for report_path in candidates:
+        if report_path.exists():
+            try:
+                return report_path.read_text(encoding="utf-8")
+            except OSError:
+                pass
+    return ""
+
+
+def get_saved_original_image_bytes(record):
+    """HTMLに埋め込んだアップロード直後の画像を取り出す。"""
+    html = _read_saved_report(record)
+    match = re.search(r"<!--PINEAPPLE_ORIGINAL:([A-Za-z0-9+/=]+)-->", html)
+    if match:
+        try:
+            return base64.b64decode(match.group(1))
+        except ValueError:
+            pass
+    return None
+
+
+def get_saved_detection_state(record):
+    """保存済みレポートからポイント編集に必要な座標情報を取り出す。"""
+    html = _read_saved_report(record)
+    match = re.search(r"<!--PINEAPPLE_STATE:([A-Za-z0-9+/=]+)-->", html)
+    if match:
+        try:
+            return json.loads(base64.b64decode(match.group(1)).decode("utf-8"))
+        except (ValueError, json.JSONDecodeError):
+            pass
+    return None
+
+
+def update_saved_record(record_index, updated_record, image_bytes=None, original_image_bytes=None, detection_state=None):
     """CSVの指定行を更新し、個別HTMLレポートも更新する。"""
     records = load_results()
     if record_index < 0 or record_index >= len(records):
@@ -422,7 +482,7 @@ def update_saved_record(record_index, updated_record, image_bytes=None):
         reports_dir.mkdir(parents=True, exist_ok=True)
         report_path = reports_dir / f"{export_basename(updated_record)}.html"
         report_path.write_text(
-            make_html_report(updated_record, image_bytes), encoding="utf-8"
+            make_html_report(updated_record, image_bytes, original_image_bytes, detection_state), encoding="utf-8"
         )
     return True
 
@@ -626,20 +686,21 @@ if page == "保存データを確認する":
 
         st.subheader("保存データの編集")
         saved_image_bytes = get_saved_image_bytes(record)
-        # 狭い画面では画像の下に編集フォームを配置する。
+        saved_original_bytes = get_saved_original_image_bytes(record)
+        saved_detection_state = get_saved_detection_state(record)
+        view_key = f"saved_image_view_{original_index}"
+        if view_key not in st.session_state:
+            st.session_state[view_key] = "after"
+
         st.markdown(
             """
             <style>
             @media (max-width: 1100px) {
                 .st-key-saved_record_editor_layout [data-testid="stHorizontalBlock"] {
-                    flex-direction: column !important;
-                    align-items: stretch !important;
-                    gap: 1rem !important;
+                    flex-direction: column !important; align-items: stretch !important; gap: 1rem !important;
                 }
                 .st-key-saved_record_editor_layout [data-testid="column"] {
-                    width: 100% !important;
-                    min-width: 100% !important;
-                    flex: 1 1 100% !important;
+                    width: 100% !important; min-width: 100% !important; flex: 1 1 100% !important;
                 }
             }
             </style>
@@ -648,17 +709,39 @@ if page == "保存データを確認する":
         )
         with st.container(key="saved_record_editor_layout"):
             image_col, edit_col = st.columns([1.3, 1], gap="large")
-
             with image_col:
                 if saved_image_bytes:
-                    # 編集欄と並べて確認できるよう、画像の表示幅を制限する
-                    st.image(
-                        saved_image_bytes,
-                        caption="保存済みの判定結果画像",
-                        width=520,
-                    )
+                    if saved_original_bytes:
+                        prev_col, label_col, next_col = st.columns([1, 4, 1])
+                        with prev_col:
+                            if st.button("←", key=f"saved_image_prev_{original_index}", use_container_width=True):
+                                st.session_state[view_key] = "before"
+                        with label_col:
+                            st.markdown(
+                                f"<div style='text-align:center;padding-top:7px;font-weight:600'>{'アップロード画像' if st.session_state[view_key] == 'before' else '判定結果画像'}</div>",
+                                unsafe_allow_html=True,
+                            )
+                        with next_col:
+                            if st.button("→", key=f"saved_image_next_{original_index}", use_container_width=True):
+                                st.session_state[view_key] = "after"
+                        selected_image = saved_original_bytes if st.session_state[view_key] == "before" else saved_image_bytes
+                    else:
+                        st.caption("判定結果画像（この記録にはアップロード画像が保存されていません）")
+                        selected_image = saved_image_bytes
+                    st.image(selected_image, width=520)
+                    ai_count_now = int(record.get("AI検出数") or 0)
+                    manual_count_now = int(record.get("手動追加数") or 0)
+                    total_now = int(record.get("最終合計") or (ai_count_now + manual_count_now))
+                    st.success(f"合計：{total_now}本（AI自動：{ai_count_now} / 手動追加：{manual_count_now}）")
                 else:
                     st.info("この記録には判定結果画像が残っていないため、画像を表示できません。")
+
+                if saved_detection_state is not None and saved_original_bytes:
+                    if st.button("📍 判定画像のポイントを編集", key=f"open_saved_point_editor_{original_index}", type="primary", use_container_width=True):
+                        st.session_state[f"saved_point_editor_open_{original_index}"] = not st.session_state.get(f"saved_point_editor_open_{original_index}", False)
+                        st.rerun()
+                elif saved_image_bytes:
+                    st.info("この記録は以前の形式で保存されているため、ポイント座標やアップロード画像がありません。新しい記録からポイント編集を利用できます。")
 
             with edit_col:
                 with st.form(key=f"edit_saved_record_{original_index}"):
@@ -682,8 +765,7 @@ if page == "保存データを確認する":
                     )
                     edit_comment = st.text_area(
                         "備考", value=str(record.get("備考", "")),
-                        key=f"edit_comment_{original_index}",
-                        height=110,
+                        key=f"edit_comment_{original_index}", height=110,
                     )
                     st.caption(f"最終合計：{int(edit_ai_count) + int(edit_manual_count)} 本")
                     save_edit = st.form_submit_button("変更内容を保存", type="primary")
@@ -694,19 +776,104 @@ if page == "保存データを確認する":
             else:
                 updated_record = dict(record)
                 updated_record.update({
-                    "グループ": edit_group.strip(),
-                    "場所": edit_location.strip(),
-                    "AI検出数": int(edit_ai_count),
-                    "手動追加数": int(edit_manual_count),
+                    "グループ": edit_group.strip(), "場所": edit_location.strip(),
+                    "AI検出数": int(edit_ai_count), "手動追加数": int(edit_manual_count),
                     "最終合計": int(edit_ai_count) + int(edit_manual_count),
                     "備考": edit_comment.strip(),
                 })
-                if update_saved_record(original_index, updated_record, saved_image_bytes):
+                if update_saved_record(original_index, updated_record, saved_image_bytes, saved_original_bytes, saved_detection_state):
                     add_location(edit_location.strip())
                     set_flash("保存データを更新しました。")
                     st.rerun()
                 else:
                     st.error("保存データを更新できませんでした。")
+
+        # 保存済み画像のポイント編集画面
+        if st.session_state.get(f"saved_point_editor_open_{original_index}", False) and saved_detection_state and saved_original_bytes:
+            st.divider()
+            st.subheader("判定画像のポイント編集")
+            st.caption("ポイント追加を選んで画像をクリックすると追加、消しゴムを選ぶと近くのポイントを削除できます。")
+            editor_state_key = f"saved_point_state_{original_index}"
+            if editor_state_key not in st.session_state:
+                st.session_state[editor_state_key] = json.loads(json.dumps(saved_detection_state))
+            work_state = st.session_state[editor_state_key]
+            original_for_edit = Image.open(io.BytesIO(saved_original_bytes)).convert("RGB")
+            edit_w, edit_h = original_for_edit.size
+            auto_boxes = work_state.get("auto_boxes", [])
+            manual_points = work_state.get("points", [])
+            pointer_size_saved = st.slider("ポイントサイズ", 4, 30, int(work_state.get("pointer_size", 13)), key=f"saved_pointer_size_{original_index}")
+            saved_mode = st.radio("操作", ["📍 ポイント追加", "🧽 消しゴム"], horizontal=True, key=f"saved_point_mode_{original_index}")
+            draw_np = np.array(original_for_edit.copy())
+            for rect in work_state.get("mask_rects", []):
+                cv2.rectangle(draw_np, (int(rect[0]), int(rect[1])), (int(rect[2]), int(rect[3])), (0, 0, 0), -1)
+            for x1, y1, x2, y2 in auto_boxes:
+                cx, cy = int((x1+x2)/2), int((y1+y2)/2)
+                cv2.circle(draw_np, (cx,cy), pointer_size_saved, (255,255,0), -1)
+                cv2.circle(draw_np, (cx,cy), pointer_size_saved+1, (0,0,0), 1)
+            for px, py in manual_points:
+                cv2.circle(draw_np, (int(px),int(py)), pointer_size_saved, (255,0,0), -1)
+                cv2.circle(draw_np, (int(px),int(py)), pointer_size_saved+1, (255,255,255), 1)
+            saved_coords = streamlit_image_coordinates(Image.fromarray(draw_np), key=f"saved_point_canvas_{original_index}", use_column_width="always")
+            if saved_coords:
+                rw = float(saved_coords.get("width") or edit_w)
+                rh = float(saved_coords.get("height") or edit_h)
+                click_sig = (round(float(saved_coords.get("x",0)),2), round(float(saved_coords.get("y",0)),2), saved_coords.get("unix_time", saved_coords.get("timestamp")))
+                sig_key = f"saved_last_click_{original_index}"
+                if click_sig != st.session_state.get(sig_key):
+                    st.session_state[sig_key] = click_sig
+                    cx = int(round(float(saved_coords.get("x",0))*edit_w/max(rw,1)))
+                    cy = int(round(float(saved_coords.get("y",0))*edit_h/max(rh,1)))
+                    threshold = max(12, pointer_size_saved*2)
+                    if "追加" in saved_mode:
+                        manual_points.append([cx,cy])
+                    else:
+                        removed = False
+                        kept_boxes = []
+                        for box in auto_boxes:
+                            bx,by=(box[0]+box[2])/2,(box[1]+box[3])/2
+                            if not removed and ((cx-bx)**2+(cy-by)**2)**0.5 <= threshold:
+                                removed = True
+                            else:
+                                kept_boxes.append(box)
+                        auto_boxes[:] = kept_boxes
+                        if not removed:
+                            manual_points[:] = [pt for pt in manual_points if ((cx-pt[0])**2+(cy-pt[1])**2)**0.5 > threshold]
+                    work_state["auto_boxes"] = auto_boxes
+                    work_state["points"] = manual_points
+                    st.session_state[editor_state_key] = work_state
+                    st.rerun()
+            new_ai_count = len(auto_boxes)
+            new_manual_count = len(manual_points)
+            new_total = new_ai_count + new_manual_count
+            st.success(f"合計：{new_total}本（AI自動：{new_ai_count} / 手動追加：{new_manual_count}）")
+            save_point_col, cancel_point_col = st.columns(2)
+            with save_point_col:
+                if st.button("💾 ポイントの変更を保存", key=f"save_saved_points_{original_index}", type="primary", use_container_width=True):
+                    new_record = dict(record)
+                    new_record.update({"AI検出数":new_ai_count,"手動追加数":new_manual_count,"最終合計":new_total})
+                    updated_np = np.array(original_for_edit.copy())
+                    for rect in work_state.get("mask_rects", []):
+                        cv2.rectangle(updated_np, (int(rect[0]), int(rect[1])), (int(rect[2]), int(rect[3])), (0, 0, 0), -1)
+                    for x1,y1,x2,y2 in auto_boxes:
+                        cv2.circle(updated_np,(int((x1+x2)/2),int((y1+y2)/2)),pointer_size_saved,(255,255,0),-1)
+                        cv2.circle(updated_np,(int((x1+x2)/2),int((y1+y2)/2)),pointer_size_saved+1,(0,0,0),1)
+                    for px,py in manual_points:
+                        cv2.circle(updated_np,(int(px),int(py)),pointer_size_saved,(255,0,0),-1)
+                        cv2.circle(updated_np,(int(px),int(py)),pointer_size_saved+1,(255,255,255),1)
+                    after_buffer=io.BytesIO(); Image.fromarray(updated_np).save(after_buffer,format="PNG")
+                    work_state.update({"auto_boxes":auto_boxes,"points":manual_points,"pointer_size":pointer_size_saved,"width":edit_w,"height":edit_h})
+                    if update_saved_record(original_index,new_record,after_buffer.getvalue(),saved_original_bytes,work_state):
+                        st.session_state.pop(editor_state_key,None)
+                        st.session_state[f"saved_point_editor_open_{original_index}"]=False
+                        set_flash("ポイントの変更を保存しました。")
+                        st.rerun()
+                    else:
+                        st.error("ポイントの変更を保存できませんでした。")
+            with cancel_point_col:
+                if st.button("編集を終了", key=f"cancel_saved_points_{original_index}", use_container_width=True):
+                    st.session_state.pop(editor_state_key,None)
+                    st.session_state[f"saved_point_editor_open_{original_index}"]=False
+                    st.rerun()
 
         all_html_text = make_all_html_report(records)
         open_html_in_new_tab("🌐 HTMLを別タブで確認する", all_html_text, "saved_html_tab")
@@ -951,7 +1118,19 @@ if upload_bytes:
 
                 image_buffer = io.BytesIO()
                 Image.fromarray(display_np).save(image_buffer, format="PNG")
-                html_text = make_html_report(record, image_buffer.getvalue())
+                original_buffer = io.BytesIO()
+                base_image.save(original_buffer, format="PNG")
+                detection_state = {
+                    "auto_boxes": st.session_state.auto_boxes,
+                    "points": st.session_state.points,
+                    "pointer_size": pointer_size,
+                    "width": display_width,
+                    "height": display_height,
+                    "mask_rects": st.session_state.mask_rects,
+                }
+                html_text = make_html_report(
+                    record, image_buffer.getvalue(), original_buffer.getvalue(), detection_state
+                )
                 reports_dir = DATA_DIR / "reports"
                 reports_dir.mkdir(parents=True, exist_ok=True)
                 internal_name = export_basename(record)
